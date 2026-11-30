@@ -6,10 +6,19 @@ export function sourceTokens(value: unknown): number | undefined {
 export function tokenLabel(value: unknown): string | undefined {
   const tokens = sourceTokens(value);
   if (tokens === undefined) return undefined;
-  const compact = new Intl.NumberFormat("en-US", {
-    notation: "compact", maximumFractionDigits: tokens >= 1_000_000 ? 1 : 0,
-  }).format(tokens).replace("K", "k");
-  return `${compact} ${tokens === 1 ? "token" : "tokens"}`;
+  return `${compactCount(tokens)} ${tokens === 1 ? "token" : "tokens"}`;
+}
+
+// The status-line CLI starts fresh every render. Arithmetic avoids cold-starting ICU.
+function compactCount(tokens: number): string {
+  if (tokens < 1_000) return String(tokens);
+  const thousands = Math.round(tokens / 1_000);
+  if (thousands < 1_000) return `${thousands}k`;
+  const millions = Math.round(tokens / 100_000) / 10;
+  if (millions < 1_000) return `${millions}M`;
+  const billions = Math.round(tokens / 100_000_000) / 10;
+  if (billions < 1_000) return `${billions}B`;
+  return `${Math.round(tokens / 100_000_000_000) / 10}T`;
 }
 
 /** The URL stays separate so hyperlink targets and the plain URL printed by ccc link stay usable. */
