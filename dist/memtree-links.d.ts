@@ -17,6 +17,7 @@ export declare class MemtreeLinkStore {
     get(sessionId: string, fingerprint?: string): StoredMemtreeLink | undefined;
     /** Whether any session other than `sessionId` has a stored page. */
     hasOtherSession(sessionId: string | undefined): boolean;
+    remove(sessionId: string): void;
     clearCount(sessionId: string, fingerprint?: string): void;
     put(sessionId: string, link: Omit<StoredMemtreeLink, "updatedAt" | "fingerprint">, fingerprint?: string): void;
     private save;

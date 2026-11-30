@@ -60,7 +60,7 @@ import { PaymentNoticeThrottle } from "./payment-notice.js";
 import type { MemtreeLinkPlacement } from "./cli-args.js";
 import { type MemtreeLinkStore } from "./memtree-links.js";
 import type { PersistedEntry, StablePrefixStore } from "./prefix-store.js";
-import type { NewestTreeLookup } from "./memtree-newest.js";
+import { type NewestTreeLookup } from "./memtree-newest.js";
 import type { TranscriptUsageSource } from "./transcript-usage.js";
 import type { ProjectMeta } from "./project-meta.js";
 import type { ProjectTreesHint } from "./project-trees.js";
@@ -505,6 +505,8 @@ interface ProxyState {
     statusLinks?: StatusLinkFiles;
     /** Session → its stable link (`/m/sessions/<id>`), once a lookup named it. Bounded. */
     stableSessionLinks: Map<string, string>;
+    /** Last URL checked for pruning per session. */
+    checkedStatusLinks: Map<string, string>;
     statusLinkRefresh: boolean;
     statusLineSince?: number;
     memtreeLinkPlacement: MemtreeLinkPlacement;

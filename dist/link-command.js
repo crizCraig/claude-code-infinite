@@ -15,7 +15,7 @@
  */
 import { CLIENT_NAME, CLIENT_VERSION } from "./memtree.js";
 import { sourceTokens } from "./tree-tokens.js";
-import { SESSION_ID, validatedTreeUrl } from "./memtree-newest.js";
+import { linkAccessDenied, SESSION_ID, validatedTreeUrl } from "./memtree-newest.js";
 /** The whole lookup, every page included, gives up after this long. */
 export const LINK_TIMEOUT_MS = 5_000;
 export const LINK_EXIT = { ok: 0, error: 1, usage: 2, noTree: 3 };
@@ -80,7 +80,7 @@ async function lookupPages(sessionId, deps, signal) {
     const seen = new Set();
     try {
         for (let page = 0; page < MAX_PAGES; page++) {
-            const body = await fetchSessionsPage(deps, query, signal);
+            const body = await fetchSessionsPage(deps, sessionId, query, signal);
             if (typeof body === "string")
                 return { kind: "error", message: body };
             const item = body.sessions.find((s) => sameSession(s?.session_id, sessionId));
@@ -103,7 +103,7 @@ async function lookupPages(sessionId, deps, signal) {
     }
 }
 /** One page of the listing, or an error message for a refusal or a bad body. */
-async function fetchSessionsPage(deps, query, signal) {
+async function fetchSessionsPage(deps, sessionId, query, signal) {
     const base = deps.baseUrl.replace(/\/$/, "");
     const res = await deps.fetch(`${base}/v1/memtree/sessions?${query}`, {
         signal,
@@ -115,6 +115,8 @@ async function fetchSessionsPage(deps, query, signal) {
             "x-client-version": CLIENT_VERSION,
         },
     });
+    if (linkAccessDenied(res.status))
+        deps.onAccessDenied?.(sessionId);
     const text = await res.text();
     if (!res.ok)
         return `HTTP ${res.status} from the MemTree server: ${preview(text)}`;

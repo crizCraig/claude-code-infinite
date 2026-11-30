@@ -20,7 +20,7 @@
  *
  * Never blocks a request: `peek` answers from the cache and refreshes in the
  * background; `settle` waits a bounded time, for hooks that can afford it.
- * Every failure reads as "unknown" and callers fall back to the source page.
+ * Transient failures can fall back to the source page. Access denials clear it.
  */
 /** Seconds-scale freshness: trees complete every few turns, a link may lag one. */
 export declare const NEWEST_TREE_TTL_MS = 60000;
@@ -38,6 +38,8 @@ export declare const NEWEST_TREE_FETCH_TIMEOUT_MS = 30000;
 /** Most `/memtree/current` waits: an MCP tool call can afford a typical lookup. */
 export declare const NEWEST_TREE_CURRENT_WAIT_MS = 10000;
 export declare const SESSION_ID: RegExp;
+/** Explicit access refusals invalidate displayed links, even with a previously valid key. */
+export declare function linkAccessDenied(status: number): boolean;
 export interface NewestTree {
     /** The server-selected page, including its pinned namespace and source. */
     url: string;
@@ -82,9 +84,12 @@ export declare class NewestTreeLookup {
     onSessionLink(listener: (sessionId: string, url: string) => void): void;
     /** The session's stable link, once any lookup named it (even before its first tree). */
     sessionUrl(sessionId: string | undefined): string | undefined;
-    /** Call `listener` when the server answers that a session has no tree yet. */
-    onNoTree(listener: (sessionId: string) => void): void;
+    /** Call `listener` when the server reports no tree or refuses access to this session. */
+    onNoTree(listener: (sessionId: string, denied: boolean) => void): void;
     private notifyAnswered;
+    /** A refused session cannot fall back to a previously published link. */
+    denied(sessionId: string): boolean;
+    deny(sessionId: string): void;
     /** Whether the server has answered for this session (a tree or its absence). */
     answered(sessionId: string): boolean;
     /** Read the last answer without starting a refresh (stable status-line links). */
@@ -108,7 +113,7 @@ export declare class NewestTreeLookup {
     invalidate(sessionId: string): void;
     private refresh;
     private fetch;
-    /** All pages share one deadline; failures retain the last known answer. */
+    /** All pages share one deadline. Transient failures retain the last known answer. */
     private ask;
     private rememberSessionUrl;
     private remember;

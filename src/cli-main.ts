@@ -490,6 +490,10 @@ function linkDeps(mode: Mode): LinkDeps {
     baseUrl: memtreeBaseUrlFor(mode, {}),
     apiKey: storedApiKey(mode),
     command: mode === "production" ? "ccc" : `ccc ${mode}`,
+    onAccessDenied: sessionId => {
+      new MemtreeLinkStore().remove(sessionId);
+      new StatusLinkFiles().remove(sessionId);
+    },
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(text),
   };

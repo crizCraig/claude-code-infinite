@@ -18,7 +18,7 @@ export declare class StatusLinkFiles {
     constructor(dir?: string, maxFiles?: number);
     /** Record `url` as the session's link; writes only when it changed. Never throws. */
     write(sessionId: string | undefined, url: string | undefined, tokens?: number, fingerprint?: string): void;
-    /** One local existence check on an active request. Read or write records only after pruning. */
+    /** Check whether pruning removed a published URL. */
     missing(sessionId: string): Promise<boolean>;
     /** Remove the session's link (a stale one with nothing to replace it). Never throws. */
     remove(sessionId: string): void;

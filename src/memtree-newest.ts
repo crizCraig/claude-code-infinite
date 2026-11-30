@@ -20,7 +20,7 @@
  *
  * Never blocks a request: `peek` answers from the cache and refreshes in the
  * background; `settle` waits a bounded time, for hooks that can afford it.
- * Every failure reads as "unknown" and callers fall back to the source page.
+ * Transient failures can fall back to the source page. Access denials clear it.
  */
 
 import { sourceTokens } from "./tree-tokens.js";
@@ -46,6 +46,11 @@ const MAX_SESSIONS = 200;
 const MAX_PENDING = 8;
 const MAX_PAGES = 32;
 export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+/** Explicit access refusals invalidate displayed links, even with a previously valid key. */
+export function linkAccessDenied(status: number): boolean {
+  return status === 401 || status === 402 || status === 403 || status === 451;
+}
 
 export interface NewestTree {
   /** The server-selected page, including its pinned namespace and source. */
@@ -74,6 +79,8 @@ export interface NewestTreeAnswer {
 }
 
 interface Entry {
+  denied?: boolean;
+  sessionUrl?: string;
   tree?: NewestTree;
   fetchedAt: number;
   /**
@@ -96,7 +103,7 @@ export class NewestTreeLookup {
   /** Session → its stable link (`links.url`), tree or not; it never changes. Bounded. */
   private readonly sessionUrls = new Map<string, string>();
   private readonly sessionLinkListeners: ((sessionId: string, url: string) => void)[] = [];
-  private readonly noTreeListeners: ((sessionId: string) => void)[] = [];
+  private readonly noTreeListeners: ((sessionId: string, denied: boolean) => void)[] = [];
 
   constructor(
     private readonly fetchPath: NewestTreeFetch,
@@ -120,19 +127,30 @@ export class NewestTreeLookup {
     return sessionId === undefined ? undefined : this.sessionUrls.get(sessionId);
   }
 
-  /** Call `listener` when the server answers that a session has no tree yet. */
-  onNoTree(listener: (sessionId: string) => void): void {
+  /** Call `listener` when the server reports no tree or refuses access to this session. */
+  onNoTree(listener: (sessionId: string, denied: boolean) => void): void {
     this.noTreeListeners.push(listener);
   }
 
-  private notifyAnswered(sessionId: string): void {
+  private notifyAnswered(sessionId: string, denied: boolean): void {
     for (const listener of this.noTreeListeners) {
       try {
-        listener(sessionId);
+        listener(sessionId, denied);
       } catch {
         // A listener's failure never fails the lookup.
       }
     }
+  }
+
+  /** A refused session cannot fall back to a previously published link. */
+  denied(sessionId: string): boolean {
+    return this.entries.get(sessionId)?.denied === true;
+  }
+
+  deny(sessionId: string): void {
+    const running = this.inFlight.get(sessionId);
+    if (running) running.dirty = true;
+    this.remember(sessionId, { denied: true, fetchedAt: this.now(), answered: true });
   }
 
   /** Whether the server has answered for this session (a tree or its absence). */
@@ -159,14 +177,15 @@ export class NewestTreeLookup {
     const pending = sessionId ? this.inFlight.get(sessionId) : undefined;
     if (!pending) return cached;
     let timer: NodeJS.Timeout | undefined;
-    const answer = await Promise.race([
-      pending.promise.then(() => true),
-      new Promise<false>((resolve) => {
-        timer = setTimeout(() => resolve(false), waitMs);
+    await Promise.race([
+      pending.promise,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, waitMs);
       }),
     ]);
     if (timer) clearTimeout(timer);
-    return answer ? this.entries.get(sessionId!)?.tree : cached;
+    // A denial or invalidation during the wait also supersedes the original cached tree.
+    return this.entries.get(sessionId!)?.tree;
   }
 
   /**
@@ -212,7 +231,7 @@ export class NewestTreeLookup {
       clearTimeout(timer);
       this.inFlight.delete(sessionId);
       // Coalesce all invalidations during this lookup into one replacement.
-      if (flight.dirty) {
+      if (flight.dirty && !entry?.denied) {
         this.peek(sessionId);
         return undefined;
       }
@@ -246,18 +265,22 @@ export class NewestTreeLookup {
     }
   }
 
-  /** All pages share one deadline; failures retain the last known answer. */
+  /** All pages share one deadline. Transient failures retain the last known answer. */
   private async ask(sessionId: string, signal: AbortSignal): Promise<Entry | undefined> {
     const known = this.entries.get(sessionId);
     const entry = (): Entry => ({
-      tree: known?.tree, fetchedAt: this.now(), answered: known?.tree !== undefined,
+      tree: known?.tree, denied: known?.denied, fetchedAt: this.now(),
+      answered: known?.tree !== undefined || known?.denied === true,
     });
-    const answer = (tree?: NewestTree): Entry => ({ tree, fetchedAt: this.now(), answered: true });
+    const answer = (tree?: NewestTree, sessionUrl?: string): Entry => ({
+      tree, sessionUrl, fetchedAt: this.now(), answered: true,
+    });
     const query = new URLSearchParams({ q: sessionId, limit: String(SESSIONS_LIMIT) });
     const cursors = new Set<string>();
     try {
       for (let page = 0; page < MAX_PAGES; page++) {
         const res = await this.fetch(`/v1/memtree/sessions?${query}`, signal);
+        if (linkAccessDenied(res.status)) return { denied: true, fetchedAt: this.now(), answered: true };
         if (res.status === 404 || res.status === 405) {
           this.unsupportedUntil = this.now() + NEWEST_TREE_UNSUPPORTED_MS;
           return undefined;
@@ -269,11 +292,11 @@ export class NewestTreeLookup {
           (s: { session_id?: unknown } | null) => s?.session_id === sessionId
         ) as { latest_tree?: unknown } | undefined;
         if (exact) {
-          this.rememberSessionUrl(sessionId, sessionUrlFrom(exact));
-          if (exact.latest_tree === null || exact.latest_tree === undefined) return answer();
+          const sessionUrl = sessionUrlFrom(exact);
+          if (exact.latest_tree === null || exact.latest_tree === undefined) return answer(undefined, sessionUrl);
           const tree = newestTreeFrom(body, sessionId);
           // An unusable tree is not "none": keep what was known, like a failure.
-          return tree ? answer(tree) : entry();
+          return tree ? answer(tree, sessionUrl) : { ...entry(), sessionUrl };
         }
         const cursor = body.next_cursor;
         if (cursor === null || cursor === undefined || cursor === "") return answer();
@@ -309,8 +332,10 @@ export class NewestTreeLookup {
     while (this.entries.size > MAX_SESSIONS) {
       this.entries.delete(this.entries.keys().next().value!);
     }
+    if (entry.denied) this.sessionUrls.delete(sessionId);
+    else this.rememberSessionUrl(sessionId, entry.sessionUrl);
     if (!entry.tree) {
-      if (entry.answered) this.notifyAnswered(sessionId);
+      if (entry.answered) this.notifyAnswered(sessionId, !!entry.denied);
       return;
     }
     for (const listener of this.listeners) {

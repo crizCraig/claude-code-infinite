@@ -316,6 +316,32 @@ test("resuming the same session: confirmed deleted tree", async t => {
   assert.doesNotMatch(await run("a"), /9\.2M/, "stays cleared after an offline restart");
 });
 
+for (const status of [401, 403]) {
+  test(`a resumed session drops its cached link after HTTP ${status}`, async t => {
+    const { configDir, shared, url, lookup, run } = await seedSessionLink(t);
+    lookup.status = status;
+    const denied = await run("a");
+    assert.ok(!denied.includes(url), denied);
+    assert.doesNotMatch(denied, /9\.2M/);
+    for (const suffix of [".url", ".json"]) assert.equal(fs.existsSync(shared + suffix), false);
+    const stored = JSON.parse(fs.readFileSync(path.join(configDir, "memtree-links.json")));
+    assert.equal(stored["session-1"], undefined);
+    lookup.status = 503;
+    assert.ok(!(await run("a")).includes(url), "an offline restart cannot revive the link");
+  });
+}
+
+test("a denied ccc link lookup clears the session's persisted link", async t => {
+  const { configDir, shared, url, run } = await seedSessionLink(t);
+  const home = path.dirname(configDir);
+  const refused = "data:text/javascript,globalThis.fetch=async()=>new Response(null,{status:403})";
+  await assert.rejects(promisify(execFile)(process.execPath, ["--import", refused, CLI, "local", "link", "session-1"], {
+    env: { ...process.env, HOME: home, USERPROFILE: home },
+  }), err => err.code === 1 && /HTTP 403/.test(err.stderr));
+  assert.equal(fs.existsSync(shared + ".url"), false);
+  assert.ok(!(await run("a")).includes(url));
+});
+
 test("resuming the same session: shared files across accounts", async t => {
   const { shared, url, lookup, origin, run } = await seedSessionLink(t);
   assert.equal(fs.readFileSync(shared + ".url", "utf8"), url + "\n", "the original snippet's path");

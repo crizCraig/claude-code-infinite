@@ -51,6 +51,13 @@ export class MemtreeLinkStore {
     return Object.entries(this.entries).some(([id, v]) => id !== sessionId && isStoredLink(v));
   }
 
+  remove(sessionId: string): void {
+    this.reload();
+    if (!Object.hasOwn(this.entries, sessionId)) return;
+    delete this.entries[sessionId];
+    this.save();
+  }
+
   clearCount(sessionId: string, fingerprint?: string): void {
     this.reload();
     const current = this.get(sessionId, fingerprint);

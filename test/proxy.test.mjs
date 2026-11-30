@@ -11516,6 +11516,47 @@ test("the same stable link tracks its newest tree's count using only existing lo
   assert.equal(render(), stable, "the next lookup can have an unknown size at the same URL");
 });
 
+for (const endpoint of ["sessions", "current.json?session=session-1", "sessions?q=session-1",
+  "sessions/session-1.json", `${NEWEST_REQUEST_ID}-v3-own.json`]) {
+  test(`a denied ${endpoint} lookup clears the live session's tree and stable link`, async t => {
+    const { files, render } = statuslineFixture(t);
+    const stable = "https://staging.example/m/sessions/session-1";
+    const item = sessionsItem("session-1", NEWEST_REQUEST_ID);
+    item.links = { url: stable };
+    item.latest_tree.source_tokens = 9200000;
+    let response = { sessions: [item] };
+    let now = 0;
+    const { lookup } = await newestLookup(() => response, () => now);
+    const memtree = new MemtreeClient({ baseUrl: "http://127.0.0.1:1", apiKey: "k" });
+    t.mock.method(memtree, "fetchMemTree", async () => ({
+      status: 403, contentType: "application/json", body: Buffer.from("{}"),
+    }));
+    const proxy = await startProxy({ memtree, newestTrees: lookup, statusLinks: files });
+    t.after(() => proxy.close());
+    await lookup.settle("session-1");
+    assert.equal(render(), `9.2M · ${stable}`);
+    if (endpoint === "sessions") {
+      response = 403;
+      now += 60001;
+      await lookup.settle("session-1");
+    } else {
+      const res = await fetch(`http://127.0.0.1:${proxy.port}/memtree/${endpoint}`, {
+        headers: { "x-claude-code-session-id": "session-1" },
+      });
+      assert.equal(res.status, 403);
+      assert.equal(res.headers.get("x-memtree-page"), null);
+    }
+    assert.equal(lookup.cached("session-1"), undefined);
+    assert.equal(lookup.sessionUrl("session-1"), undefined);
+    assert.equal(render(), "");
+    assert.equal(await getCurrentId(proxy, "session-1"), 404);
+    response = { sessions: [item] };
+    now += 60001;
+    await lookup.settle("session-1");
+    assert.equal(render(), `9.2M · ${stable}`, "a successful lookup restores access");
+  });
+}
+
 function assertStopLink(reply) {
   assert.equal(reply.status, 200);
   assert.ok(stripAnsi(reply.body.systemMessage).includes(NEWEST_URL));
@@ -11673,37 +11714,59 @@ test("a resumed session keeps the stable link its status-line file already holds
   }
 });
 
-test("ordinary requests do no synchronous status-link I/O once the link is known", async t => {
-  const { dir, files } = statuslineFixture(t);
-  const stable = "https://staging.example/m/sessions/session-1";
-  let now = 0;
-  const { lookup, asked } = await newestLookup(q => ({
-    sessions: [{ ...sessionsItem(q, NEWEST_REQUEST_ID), links: { url: stable } }],
-  }), () => now);
-  const upstream = await mockUpstream();
-  t.after(() => upstream.close());
-  const proxy = await startProxy({
-    memtree: new MemtreeClient({ baseUrl: "http://127.0.0.1:1", apiKey: "k" }),
-    upstreamOrigin: upstream.origin, newestTrees: lookup, statusLinks: files, statusLinkRefresh: true,
-  });
-  t.after(() => proxy.close());
-  await lookup.settle("session-1");
-  now += 60001;
-  const calls = [];
-  for (const method of ["existsSync", "readFileSync", "writeFileSync", "statSync", "mkdirSync", "renameSync"]) {
-    const original = fs[method];
-    t.mock.method(fs, method, (...args) => {
-      if (String(args[0]).startsWith(dir)) calls.push(method);
-      return original(...args);
+for (const refresh of [false, true]) {
+  test(`ordinary requests bound status-link I/O with refresh ${refresh}`, async t => {
+    const { dir, files } = statuslineFixture(t);
+    const stable = "https://staging.example/m/sessions/session-1";
+    const { lookup, asked } = await newestLookup(q => ({
+      sessions: [{ ...sessionsItem(q, NEWEST_REQUEST_ID), links: { url: stable } }],
+    }));
+    const upstream = await mockUpstream();
+    t.after(() => upstream.close());
+    const proxy = await startProxy({
+      memtree: new MemtreeClient({ baseUrl: "http://127.0.0.1:1", apiKey: "k" }),
+      upstreamOrigin: upstream.origin, newestTrees: lookup, statusLinks: files, statusLinkRefresh: refresh,
     });
-  }
-  await postSessionMessages(proxy.port, [{ role: "user", content: "hello" }]);
-  assert.deepEqual(calls, []);
-  fs.unlinkSync(path.join(dir, "session-1.url"));
-  await postSessionMessages(proxy.port, [{ role: "user", content: "hello again" }]);
-  assert.equal(readStatusLink("session-1", dir), stable, "an ordinary request repairs a pruned URL");
-  assert.deepEqual(asked, ["session-1"], "the stable link needs no extra lookup");
-});
+    t.after(() => proxy.close());
+    await lookup.settle("session-1");
+    fs.unlinkSync(path.join(dir, "session-1.url"));
+
+    const calls = [];
+    const probe = deferred();
+    for (const [api, methods] of [
+      [fs, ["existsSync", "readFileSync", "writeFileSync", "statSync", "mkdirSync", "renameSync", "accessSync"]],
+      [fs.promises, ["access", "stat", "readFile", "writeFile"]],
+    ]) {
+      for (const method of methods) {
+        const original = api[method];
+        t.mock.method(api, method, (...args) => {
+          if (String(args[0]).startsWith(dir)) {
+            calls.push(method);
+            if (method === "access") return probe.promise.then(() => original(...args));
+          }
+          return original(...args);
+        });
+      }
+    }
+    const send = () => postSessionMessages(proxy.port, [{ role: "user", content: "hello" }]);
+    try {
+      await within(send(), "an ordinary request waited for the filesystem probe");
+    } finally {
+      probe.resolve();
+    }
+    if (refresh) {
+      await waitFor(() => fs.existsSync(path.join(dir, "session-1.url")));
+      assert.equal(readStatusLink("session-1", dir), stable);
+    } else {
+      assert.deepEqual(calls, [], "a known, pruned URL causes no I/O with refresh disabled");
+    }
+    calls.length = 0;
+    await send();
+    await send();
+    assert.deepEqual(calls, [], "no per-request filesystem check");
+    assert.deepEqual(asked, ["session-1"]);
+  });
+}
 
 test("a known stable link is written again when another process pruned the file", async () => {
   // Codex r9 P2: with the refresh skipped once the link is known, a pruned file stayed gone.

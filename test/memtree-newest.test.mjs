@@ -158,6 +158,26 @@ test("invalidate drops an in-flight answer that may predate a new compress page"
   assert.equal(lookup.peek("session-1").url, NEW_URL, "the overtaken answer is not stored");
 });
 
+test("a denied page read supersedes a pending sessions lookup and its timeout fallback", async () => {
+  const sessionId = "session-1";
+  const stable = "https://staging.example/m/sessions/session-1";
+  const listed = { sessions: [{ ...item(sessionId, NEW_ID), links: { url: stable } }] };
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const { lookup, clock } = scripted((_q, call) => call === 0 ? listed : pending);
+  assert.equal((await lookup.settle(sessionId)).url, NEW_URL);
+  clock.t += NEWEST_TREE_TTL_MS;
+  const waiting = lookup.settle(sessionId, 20);
+  lookup.deny(sessionId);
+  try {
+    assert.equal(await waiting, undefined, "timeout drops the tree cached before the denial");
+  } finally {
+    release(listed);
+  }
+  assert.equal(await lookup.settle(sessionId), undefined);
+  assert.equal(lookup.sessionUrl(sessionId), undefined, "the late answer cannot republish the stable URL");
+});
+
 test("finder URLs retain their pinned namespace and served/own selection", () => {
   for (const suffix of ["v1-own", "v3-served"]) {
     const row = item("session-1", NEW_ID);

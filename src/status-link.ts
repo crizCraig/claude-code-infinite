@@ -118,7 +118,7 @@ export class StatusLinkFiles {
     }
   }
 
-  /** One local existence check on an active request. Read or write records only after pruning. */
+  /** Check whether pruning removed a published URL. */
   async missing(sessionId: string): Promise<boolean> {
     if (!SESSION_ID.test(sessionId)) return false;
     try {

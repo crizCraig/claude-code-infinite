@@ -120,7 +120,7 @@ export class StatusLinkFiles {
             // A missed status-line link is never an error.
         }
     }
-    /** One local existence check on an active request. Read or write records only after pruning. */
+    /** Check whether pruning removed a published URL. */
     async missing(sessionId) {
         if (!SESSION_ID.test(sessionId))
             return false;
