@@ -49,15 +49,20 @@ export function statuslinePaths(env = process.env) {
     const key = createHash("sha256").update(resolved).digest("hex").slice(0, 12);
     return { settings, links: env.CCC_STATUSLINE_DIR, saved: path.join(getConfigDir(), `statusline-${key}.json`) };
 }
-/** `ccc statusline [install|uninstall]`; returns the exit code. */
+/** Render the status line or manage its installation. */
 export async function statuslineMain(args, paths = statuslinePaths(), out = writeStdout) {
     const command = args[0];
     if (command === "install")
         return report(installStatusline(paths), out);
     if (command === "uninstall")
         return report(uninstallStatusline(paths), out);
+    if (command === "--link-only") {
+        if (!process.env[WRAPPED_ENV])
+            await out(linkSegment(sessionIdOf(await readStdin()), process.env, paths.links));
+        return 0;
+    }
     if (command !== undefined) {
-        await out("Usage: ccc statusline [install|uninstall]\n");
+        await out("Usage: ccc statusline [install|uninstall|--link-only]\n");
         return 2;
     }
     const { text, sessionId, url } = await statuslineOutput(await readStdin(), paths, process.env);
@@ -75,14 +80,14 @@ async function statuslineOutput(input, paths, env) {
         return { text: "", sessionId };
     const wrapped = savedStatusLine(savedFile(paths));
     const base = wrapped ? await runWrapped(wrapped.command, input) : "";
-    const page = readStatusPage(sessionId, paths.links);
+    const page = readStatusPage(sessionId, paths.links, env.CCC_STATUSLINE_FINGERPRINT);
     const url = page?.url;
     const segment = formatLink(page, env);
     return { sessionId, url, text: base && segment ? `${base}${STATUSLINE_SEPARATOR}${segment}` : base || segment };
 }
 /** ` 🌿 tree` linked to the session's page, or the URL; "" with no cached link. */
 export function linkSegment(sessionId, env = process.env, dir = env.CCC_STATUSLINE_DIR) {
-    return formatLink(readStatusPage(sessionId, dir), env);
+    return formatLink(readStatusPage(sessionId, dir, env.CCC_STATUSLINE_FINGERPRINT), env);
 }
 function formatLink(page, env) {
     if (!page)

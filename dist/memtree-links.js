@@ -11,12 +11,13 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { getConfigDir } from "./config.js";
 export const MEMTREE_LINKS_MAX_SESSIONS = 200;
 export class MemtreeLinkStore {
     filePath;
     maxSessions;
     entries;
-    constructor(filePath, maxSessions = MEMTREE_LINKS_MAX_SESSIONS) {
+    constructor(filePath = path.join(getConfigDir(), "memtree-links.json"), maxSessions = MEMTREE_LINKS_MAX_SESSIONS) {
         this.filePath = filePath;
         this.maxSessions = maxSessions;
         this.entries = this.readAll();
@@ -25,23 +26,39 @@ export class MemtreeLinkStore {
     reload() {
         this.entries = this.readAll();
     }
-    get(sessionId) {
+    get(sessionId, fingerprint) {
         const entry = this.entries[sessionId];
-        return isStoredLink(entry) ? entry : undefined;
+        if (!isStoredLink(entry))
+            return undefined;
+        return fingerprint && entry.fingerprint === fingerprint
+            ? entry : { ...entry, sourceTokens: undefined };
     }
     /** Whether any session other than `sessionId` has a stored page. */
     hasOtherSession(sessionId) {
         return Object.entries(this.entries).some(([id, v]) => id !== sessionId && isStoredLink(v));
     }
-    put(sessionId, link) {
-        const cached = this.get(sessionId);
-        if (cached && cached.url === link.url && cached.sourceTokens === link.sourceTokens &&
+    clearCount(sessionId, fingerprint) {
+        this.reload();
+        const current = this.get(sessionId, fingerprint);
+        if (current?.sourceTokens === undefined)
+            return;
+        this.entries[sessionId] = { ...current, sourceTokens: undefined };
+        this.save();
+    }
+    put(sessionId, link, fingerprint) {
+        this.reload();
+        const cached = this.entries[sessionId];
+        const sourceTokens = fingerprint ? link.sourceTokens : undefined;
+        if (isStoredLink(cached) && cached.fingerprint === fingerprint &&
+            cached.url === link.url && cached.sourceTokens === sourceTokens &&
             cached.index === link.index && cached.compressed === link.compressed)
             return;
+        this.entries[sessionId] = { ...link, fingerprint, sourceTokens, updatedAt: new Date().toISOString() };
+        this.save();
+    }
+    save() {
         try {
-            const all = this.readAll();
-            all[sessionId] = { ...link, updatedAt: new Date().toISOString() };
-            const kept = Object.entries(all)
+            const kept = Object.entries(this.entries)
                 .filter(([, v]) => isStoredLink(v))
                 .sort(([, a], [, b]) => b.updatedAt.localeCompare(a.updatedAt))
                 .slice(0, this.maxSessions);

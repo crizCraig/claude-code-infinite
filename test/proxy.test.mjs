@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { StatusLinkFiles } from "../dist/status-link.js";
+import { StatusLinkFiles, readStatusLink } from "../dist/status-link.js";
 import v8 from "node:v8";
 import vm from "node:vm";
 import {
@@ -3036,11 +3036,13 @@ function statuslineFixture(t) {
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const dir = path.join(home, ".claude-code-infinite", "statusline");
   const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+  const fingerprint = new MemtreeClient({ baseUrl: "http://127.0.0.1:1", apiKey: "k" }).storageIdentity;
   function render(sessionId = "session-1", missingNode = false) {
     const result = spawnSync(missingNode ? cli : process.execPath,
       missingNode ? ["statusline"] : [cli, "statusline"], {
         input: JSON.stringify({ session_id: sessionId }), encoding: "utf8",
         env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home,
+          CCC_STATUSLINE_FINGERPRINT: fingerprint,
           CCC_STATUSLINE_DIR: dir, CCC_STATUSLINE_LINK: "url", CCC_STATUSLINE_WRAPPED: "", ...(missingNode ? { PATH: home } : {}) },
       });
     assert.equal(result.status, missingNode ? 127 : 0, result.stderr);
@@ -11396,12 +11398,13 @@ test("the status line's link file follows the session's page, then its newest tr
   });
   const proxy = await startProxy({ memtree, upstreamOrigin: upstream.origin, newestTrees: lookup,
     statusLinks: new StatusLinkFiles(dir) });
+  const renderEnv = { CCC_STATUSLINE_LINK: "url", CCC_STATUSLINE_FINGERPRINT: memtree.storageIdentity };
   try {
     assert.equal(readStatusLink("session-1", dir), undefined);
     await armMainTurn(proxy, "turn two", "prompt-1");
     await postSessionMessages(proxy.port, followupTurn("turn two"));
     assert.equal(readStatusLink("session-1", dir), PAGE_URL_1, "the compress answer's page");
-    assert.equal(linkSegment("session-1", { CCC_STATUSLINE_LINK: "url" }, dir),
+    assert.equal(linkSegment("session-1", renderEnv, dir),
       `950k · ${PAGE_URL_1}`);
     release();
     for (let i = 0; i < 50 && readStatusLink("session-1", dir) !== NEWEST_URL; i++) {
@@ -11409,7 +11412,7 @@ test("the status line's link file follows the session's page, then its newest tr
     }
     assert.equal(readStatusLink("session-1", dir), NEWEST_URL,
       "the background lookup's newest tree, with no turn ending");
-    assert.equal(linkSegment("session-1", { CCC_STATUSLINE_LINK: "url" }, dir), NEWEST_URL,
+    assert.equal(linkSegment("session-1", renderEnv, dir), NEWEST_URL,
       "the new tree did not report a size; never reuse the compress page's count");
   } finally {
     proxy.close();
@@ -11696,6 +11699,9 @@ test("ordinary requests do no synchronous status-link I/O once the link is known
   }
   await postSessionMessages(proxy.port, [{ role: "user", content: "hello" }]);
   assert.deepEqual(calls, []);
+  fs.unlinkSync(path.join(dir, "session-1.url"));
+  await postSessionMessages(proxy.port, [{ role: "user", content: "hello again" }]);
+  assert.equal(readStatusLink("session-1", dir), stable, "an ordinary request repairs a pruned URL");
   assert.deepEqual(asked, ["session-1"], "the stable link needs no extra lookup");
 });
 

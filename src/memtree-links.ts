@@ -11,11 +11,13 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { getConfigDir } from "./config.js";
 
 export interface StoredMemtreeLink {
   url: string;
   index: string;
   sourceTokens?: number;
+  fingerprint?: string;
   compressed: boolean;
   updatedAt: string;
 }
@@ -26,7 +28,7 @@ export class MemtreeLinkStore {
   private entries: Record<string, unknown>;
 
   constructor(
-    readonly filePath: string,
+    readonly filePath = path.join(getConfigDir(), "memtree-links.json"),
     private readonly maxSessions = MEMTREE_LINKS_MAX_SESSIONS
   ) {
     this.entries = this.readAll();
@@ -37,9 +39,11 @@ export class MemtreeLinkStore {
     this.entries = this.readAll();
   }
 
-  get(sessionId: string): StoredMemtreeLink | undefined {
+  get(sessionId: string, fingerprint?: string): StoredMemtreeLink | undefined {
     const entry = this.entries[sessionId];
-    return isStoredLink(entry) ? entry : undefined;
+    if (!isStoredLink(entry)) return undefined;
+    return fingerprint && entry.fingerprint === fingerprint
+      ? entry : { ...entry, sourceTokens: undefined };
   }
 
   /** Whether any session other than `sessionId` has a stored page. */
@@ -47,14 +51,28 @@ export class MemtreeLinkStore {
     return Object.entries(this.entries).some(([id, v]) => id !== sessionId && isStoredLink(v));
   }
 
-  put(sessionId: string, link: Omit<StoredMemtreeLink, "updatedAt">): void {
-    const cached = this.get(sessionId);
-    if (cached && cached.url === link.url && cached.sourceTokens === link.sourceTokens &&
+  clearCount(sessionId: string, fingerprint?: string): void {
+    this.reload();
+    const current = this.get(sessionId, fingerprint);
+    if (current?.sourceTokens === undefined) return;
+    this.entries[sessionId] = { ...current, sourceTokens: undefined };
+    this.save();
+  }
+
+  put(sessionId: string, link: Omit<StoredMemtreeLink, "updatedAt" | "fingerprint">, fingerprint?: string): void {
+    this.reload();
+    const cached = this.entries[sessionId];
+    const sourceTokens = fingerprint ? link.sourceTokens : undefined;
+    if (isStoredLink(cached) && cached.fingerprint === fingerprint &&
+        cached.url === link.url && cached.sourceTokens === sourceTokens &&
         cached.index === link.index && cached.compressed === link.compressed) return;
+    this.entries[sessionId] = { ...link, fingerprint, sourceTokens, updatedAt: new Date().toISOString() };
+    this.save();
+  }
+
+  private save(): void {
     try {
-      const all = this.readAll();
-      all[sessionId] = { ...link, updatedAt: new Date().toISOString() };
-      const kept = Object.entries(all)
+      const kept = Object.entries(this.entries)
         .filter(([, v]) => isStoredLink(v))
         .sort(([, a], [, b]) => (b as StoredMemtreeLink).updatedAt.localeCompare((a as StoredMemtreeLink).updatedAt))
         .slice(0, this.maxSessions);

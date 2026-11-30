@@ -28,14 +28,16 @@ export interface StatusLink {
 }
 
 /** The atomic display record. Older proxies wrote only the public .url file. */
-export function readStatusPage(sessionId: unknown, dir?: string): StatusLink | undefined {
+export function readStatusPage(
+  sessionId: unknown, dir = statusLinkDir(), fingerprint?: string
+): StatusLink | undefined {
   const url = readStatusLink(sessionId, dir);
   if (url === undefined) return undefined;
-  if (dir === undefined) return { url }; // An older proxy supplied no account scope for counts.
+  if (!fingerprint) return { url }; // A legacy proxy published only the bare URL.
   try {
     const page = JSON.parse(fs.readFileSync(path.join(dir, `${sessionId}.json`), "utf8"));
-    if (page?.url === url) {
-      return { url, sourceTokens: sourceTokens(page.sourceTokens) };
+    if (page?.fingerprint === fingerprint && page.url === url) {
+      return { url: page.url, sourceTokens: sourceTokens(page.sourceTokens) };
     }
   } catch {
     // Fall back to the URL-only file, including when upgrading an existing session.
@@ -94,12 +96,12 @@ export function recentlyRenderedLink(sessionId: string, since: number, dir: stri
 export class StatusLinkFiles {
   private writes = 0;
 
-  constructor(readonly dir: string, private readonly maxFiles = MAX_FILES) {}
+  constructor(readonly dir = statusLinkDir(), private readonly maxFiles = MAX_FILES) {}
 
   /** Record `url` as the session's link; writes only when it changed. Never throws. */
-  write(sessionId: string | undefined, url: string | undefined, tokens?: number): void {
+  write(sessionId: string | undefined, url: string | undefined, tokens?: number, fingerprint?: string): void {
     if (!sessionId || !SESSION_ID.test(sessionId) || !url || !/^https?:\/\/\S+$/.test(url)) return;
-    const record = JSON.stringify({ url, sourceTokens: sourceTokens(tokens) });
+    const record = JSON.stringify({ url, fingerprint, sourceTokens: fingerprint ? sourceTokens(tokens) : undefined });
     const display = path.join(this.dir, `${sessionId}.json`);
     const file = path.join(this.dir, `${sessionId}${STATUS_LINK_SUFFIX}`);
     try {
@@ -113,6 +115,17 @@ export class StatusLinkFiles {
       if (++this.writes % PRUNE_EVERY_WRITES === 1) this.prune();
     } catch {
       // A missed status-line link is never an error.
+    }
+  }
+
+  /** One local existence check on an active request. Read or write records only after pruning. */
+  async missing(sessionId: string): Promise<boolean> {
+    if (!SESSION_ID.test(sessionId)) return false;
+    try {
+      await fs.promises.access(path.join(this.dir, `${sessionId}${STATUS_LINK_SUFFIX}`));
+      return false;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === "ENOENT";
     }
   }
 

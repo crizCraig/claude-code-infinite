@@ -241,7 +241,8 @@ test("status-link files and refreshes work with manual snippets and --bare", asy
   }
 });
 
-test("resuming the same session isolates its cached page and count by key and backend", async t => {
+async function seedSessionLink(t) {
+  const lookup = { status: 503, sessions: [] };
   const url = "https://example.org/m/ea18af90658b";
   const server = http.createServer((req, res) => {
     req.resume();
@@ -252,8 +253,10 @@ test("resuming the same session isolates its cached page and count by key and ba
       res.setHeader("x-polychat-memtree-source-tokens", "9200000");
       res.end(JSON.stringify({ compressed: true, messages: [{ role: "user", content: "memory" }],
         usage: { prompt_tokens: 200000, completion_tokens: 100000 } }));
-    } else if (req.url.includes("/v1/memtree/sessions?")) res.end('{"sessions":[]}');
-    else if (req.url === "/v1/messages") res.end('{"type":"message","content":[{"type":"text","text":"ok"}]}');
+    } else if (req.url.includes("/v1/memtree/sessions?")) {
+      res.statusCode = lookup.status;
+      res.end(JSON.stringify({ sessions: lookup.sessions }));
+    } else if (req.url === "/v1/messages") res.end('{"type":"message","content":[{"type":"text","text":"ok"}]}');
     else res.end('{"paid":true}');
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -279,7 +282,7 @@ test("resuming the same session isolates its cached page and count by key and ba
       { input: '{"session_id":"session-1"}', encoding: "utf8" }));
   ` });
   t.after(() => fs.rmSync(fixture.home, { recursive: true, force: true }));
-  const run = async (key, baseUrl, seed = false) => {
+  const run = async (key, baseUrl = origin, seed = false) => {
     const configFile = path.join(fixture.home, ".claude-code-infinite", "config.json");
     const config = JSON.parse(fs.readFileSync(configFile));
     config.localPolychatApiKey = "sk-" + key.repeat(32);
@@ -292,14 +295,47 @@ test("resuming the same session isolates its cached page and count by key and ba
     return stripAnsi(stdout + stderr);
   };
   assert.ok((await run("a", origin, true)).includes(`rendered 9.2M · ${url}`));
+  const configDir = path.join(fixture.home, ".claude-code-infinite");
+  const shared = path.join(configDir, "statusline", "session-1");
+  return { configDir, shared, url, lookup, origin, run };
+}
+
+test("resuming the same session: confirmed deleted tree", async t => {
+  const { configDir, shared, url, lookup, run } = await seedSessionLink(t);
+  const offline = await run("a");
+  assert.match(offline, /resume .*9\.2M/);
+  assert.ok(offline.includes(`rendered 9.2M · ${url}`));
+  assert.ok(offline.includes(`🌿 MemTree · 9.2M · ${url}`));
+  lookup.status = 200;
+  const deleted = await run("a");
+  assert.doesNotMatch(deleted, /9\.2M/);
+  assert.ok(deleted.includes(`rendered ${url}`), "main's URL fallback");
+  assert.equal(JSON.parse(fs.readFileSync(shared + ".json")).sourceTokens, undefined);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(configDir, "memtree-links.json")))["session-1"].sourceTokens, undefined);
+  lookup.status = 503;
+  assert.doesNotMatch(await run("a"), /9\.2M/, "stays cleared after an offline restart");
+});
+
+test("resuming the same session: shared files across accounts", async t => {
+  const { shared, url, lookup, origin, run } = await seedSessionLink(t);
+  assert.equal(fs.readFileSync(shared + ".url", "utf8"), url + "\n", "the original snippet's path");
+  const record = JSON.parse(fs.readFileSync(shared + ".json"));
+  assert.match(record.fingerprint, /^[a-f0-9]{64}$/);
   for (const [key, backend] of [["b", origin], ["a", origin + "/other"]]) {
     const output = await run(key, backend);
-    assert.doesNotMatch(output, /ea18af90658b|9\.2M/);
+    assert.doesNotMatch(output, /9\.2M/);
+    assert.ok(output.includes(`rendered ${url}`), "main's shared URL with no matching count");
   }
-  const same = await run("a", origin);
-  assert.match(same, /resume .*9\.2M/);
-  assert.ok(same.includes(`rendered 9.2M · ${url}`));
-  assert.ok(same.includes(`🌿 MemTree · 9.2M · ${url}`));
+
+  const nextUrl = "https://example.org/m/b123";
+  lookup.status = 200;
+  lookup.sessions = [{ session_id: "session-1", latest_tree: {
+    request_id: "b123", source_tokens: 12000, links: { url: nextUrl },
+  } }];
+  const next = await run("b", origin);
+  assert.ok(next.includes(`rendered 12k · ${nextUrl}`));
+  assert.equal(fs.readFileSync(shared + ".url", "utf8"), nextUrl + "\n", "old snippets see account B");
+  assert.notEqual(JSON.parse(fs.readFileSync(shared + ".json")).fingerprint, record.fingerprint);
 });
 
 test("Windows reports a skipped wrapper once on interactive stderr and stays quiet about it in print mode", {

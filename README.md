@@ -274,9 +274,9 @@ kitty, VS Code, JetBrains, Windows Terminal); elsewhere you get the plain URL.
 ### MemTree link in the status line
 
 `ccc` keeps each session's MemTree link in
-`$CCC_STATUSLINE_DIR/<session id>.url`. ccc sets this directory for Claude Code
-using the active MemTree backend and API key identity. Custom scripts that read the old
-`~/.claude-code-infinite/statusline` path should use `$CCC_STATUSLINE_DIR`. On servers that offer it, the URL is the
+`~/.claude-code-infinite/statusline/<session id>.url`. Existing scripts can keep reading
+that file. The adjacent JSON record supplies the count when its URL and account/backend
+fingerprint match the current session. On servers that offer it, the URL is the
 session's stable link (`/m/sessions/<session id>`, yours only: it opens the session's newest
 tree with its newest messages, so it never goes stale; to share a tree with someone, use the
 page's Share control, not this link); otherwise the newest tree's link,
@@ -304,10 +304,11 @@ broken status line keeps the Stop fallback. The first tree is always announced.
   original back; run it before uninstalling ccc. `ccc statusline install` adds it again. Not
   on Windows yet (Claude Code runs status lines in Git Bash there): use the snippet.
 - **Manage it yourself:** add this to the end of your own status-line command (it reads
-  Claude Code's JSON from `$input`, as most status lines do; needs `jq`):
+  Claude Code's JSON from `$input` and works in POSIX shells and Git Bash):
 
   ```sh
-  link=$(cat "$CCC_STATUSLINE_DIR"/"$(echo "$input" | jq -r .session_id)".url 2>/dev/null); [ -n "$link" ] && printf ' | \033]8;;%s\033\\🌿 tree\033]8;;\033\\' "$link"
+  link=$(printf '%s' "$input" | ccc statusline --link-only)
+  if [ -n "$link" ]; then printf ' | %s' "$link"; fi
   ```
 
 ## Claude Code auto-compaction

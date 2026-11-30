@@ -48,7 +48,7 @@ import { AGENT_RESULT_WAITING_LINE, LaneActivity, heavyRequestNoticeText } from 
 import { LaneCacheClock, coldCacheSample, coldCacheWorthCompressing } from "./cold-cache.js";
 import { SlowUploads } from "./slow-upload.js";
 import { countedLink } from "./tree-tokens.js";
-import { readStatusLink, recentlyRenderedLink } from "./status-link.js";
+import { readStatusLink, readStatusPage, recentlyRenderedLink } from "./status-link.js";
 import { freshFailure, networkFailureOf, unreachableMessage, } from "./network-failure.js";
 import { createCountTokensSession, CountTokensCooldowns, plausibleSample, } from "./count-tokens.js";
 import { RequestSizing, estimateRequestTokens, fitsMeasured, fitsNative, outputReservation } from "./request-sizing.js";
@@ -436,7 +436,13 @@ export function startProxy(opts) {
     // A newer tree from the background lookup reaches the status line without a turn ending.
     opts.newestTrees?.onTree((sessionId) => publishStatusLink(state, sessionId));
     opts.newestTrees?.onSessionLink((sessionId) => publishStatusLink(state, sessionId));
-    opts.newestTrees?.onNoTree((sessionId) => publishStatusLink(state, sessionId));
+    opts.newestTrees?.onNoTree((sessionId) => {
+        const page = state.memtreePages.get(sessionId);
+        if (page)
+            delete page.sourceTokens;
+        state.memtreeLinkStore?.clearCount(sessionId, state.storageOwner);
+        publishStatusLink(state, sessionId);
+    });
     state.notices.setFirstTreeIntro(opts.firstTreeIntro ?? null);
     // One handler for the loopback server and, in HTTPS-proxy mode, for the decrypted
     // api.anthropic.com streams (`intercepted`): both are tracked, drained and cancelled alike.
@@ -881,7 +887,7 @@ function currentMemtreePage(state, sessionId) {
     const latest = state.memtreePages.get(sessionId);
     if (latest)
         return latest;
-    const stored = state.memtreeLinkStore?.get(sessionId);
+    const stored = state.memtreeLinkStore?.get(sessionId, state.storageOwner);
     return stored ? { ...stored, sessionId } : undefined;
 }
 /** The page id in a server-stamped link (`…/m/<id>` or `…/usage/memtree/<id>`). */
@@ -1431,8 +1437,14 @@ async function handleMessages(req, res, opts, upstream, state) {
         capture(opts, "anthropic-request-side", forwardBody);
         return logged(forwardRaw(req, res, forwardBody, opts, upstream, state.shutdownSignal, rec));
     }
+    const sessionId = requestSessionId(req);
+    const hasStableLink = sessionId !== undefined && state.stableSessionLinks.has(sessionId);
+    if (sessionId && state.statusLinks &&
+        (hasStableLink || state.newestTrees?.cached(sessionId) || state.memtreePages.has(sessionId)) &&
+        await state.statusLinks.missing(sessionId)) {
+        restoreCachedStatusLink(state, sessionId);
+    }
     if (isAwaySummary && state.memtreeLinkPlacement !== "off") {
-        const sessionId = requestSessionId(req);
         // Warm the newest-tree lookup now (never waits) so it can answer by the
         // time the recap finishes streaming.
         state.newestTrees?.peek(sessionId);
@@ -1441,11 +1453,8 @@ async function handleMessages(req, res, opts, upstream, state) {
             return link ? recapLinkText(countedLink(link.link, link.sourceTokens), streamedTextChars, link.note) : undefined;
         });
     }
-    else if (state.statusLinks && state.statusLinkRefresh) {
-        // A stable link needs no refresh here. Lookup and compression results publish changes.
-        const sessionId = requestSessionId(req);
-        if (sessionId && !state.stableSessionLinks.has(sessionId))
-            state.newestTrees?.peek(sessionId);
+    else if (state.statusLinks && state.statusLinkRefresh && !hasStableLink) {
+        state.newestTrees?.peek(sessionId);
     }
     const isLocalBashCommand = isLocalBashCommandTurn(messages);
     // CC 2.1.207 identifies agent API calls explicitly. Use that wire-level
@@ -1948,7 +1957,6 @@ async function handleMessages(req, res, opts, upstream, state) {
         requestSendPolicies.get(req).failedRebuild = true;
         releaseUncommittedRouteDecision();
     };
-    const sessionId = requestSessionId(req);
     // Stable-prefix (edge) compaction: the main thread's human turns only. The
     // recap rides the main route above; subagents keep per-turn compression.
     const planEdge = () => planEdgeCompaction({ sizing: requestSizing, opts, state, body, messages,
@@ -2567,7 +2575,7 @@ function resumeLinkLine(state, input) {
     const inMemory = state.memtreePages.get(sessionId);
     const page = inMemory && inMemory.sessionId === sessionId
         ? inMemory
-        : state.memtreeLinkStore?.get(sessionId);
+        : state.memtreeLinkStore?.get(sessionId, state.storageOwner);
     const link = sessionLink(state, sessionId, page);
     if (!link)
         return undefined;
@@ -2822,7 +2830,7 @@ function memtreeView(state, sessionId) {
     const inMemory = state.memtreePages.get(sessionId);
     const page = inMemory && (inMemory.sessionId === undefined || inMemory.sessionId === sessionId)
         ? inMemory
-        : state.memtreeLinkStore?.get(sessionId);
+        : state.memtreeLinkStore?.get(sessionId, state.storageOwner);
     const link = sessionLink(state, sessionId, page);
     if (!link) {
         return `${TRAILER_LABEL} no page yet: this session has not been indexed. The link appears once it has.`;
@@ -2861,7 +2869,10 @@ function sessionLink(state, sessionId, source) {
         ? { note: NOT_COMPRESSED_NOTE } : {};
     if (newest)
         return { key: newest.key, link: newest.url, sourceTokens: newest.sourceTokens, ...note };
-    return source ? { key: source.index, link: source.url, sourceTokens: source.sourceTokens, ...note } : undefined;
+    if (!source)
+        return undefined;
+    const noTree = sessionId !== undefined && state.newestTrees?.answered(sessionId);
+    return { key: source.index, link: source.url, sourceTokens: noTree ? undefined : source.sourceTokens, ...note };
 }
 /**
  * The recap's link: the session's newest tree like the Stop trailer, since the
@@ -2899,7 +2910,7 @@ function noteMemtreePage(state, seq, sessionId, result) {
     state.newestTrees?.invalidate(sessionId);
     const page = { url, index, compressed, sourceTokens: result?.sourceTokens };
     rememberMemtreePage(state, sessionId, { ...page, sessionId, seq });
-    state.memtreeLinkStore?.put(sessionId, page);
+    state.memtreeLinkStore?.put(sessionId, page, state.storageOwner);
 }
 /**
  * Record a compress answer's page as the source of the memory now forwarded
@@ -2920,6 +2931,13 @@ function rememberMemtreePage(state, sessionId, page) {
     rememberPage(state.memtreePages, sessionId, page);
     publishStatusLink(state, sessionId);
 }
+/** Recover a pruned file from the latest memory state without starting a sessions lookup. */
+function restoreCachedStatusLink(state, sessionId) {
+    const tree = state.newestTrees?.cached(sessionId);
+    const stable = state.stableSessionLinks.get(sessionId);
+    const page = state.memtreePages.get(sessionId);
+    state.statusLinks?.write(sessionId, stable ?? tree?.url ?? page?.url, stable || tree ? tree?.sourceTokens : page?.sourceTokens, state.storageOwner);
+}
 /**
  * Write the session's link for the status line: its stable session page once the server
  * names one (always the newest page, so it never goes stale), else the current link as the
@@ -2930,15 +2948,29 @@ function publishStatusLink(state, sessionId) {
         return;
     const stable = stableSessionLink(state, sessionId);
     if (stable !== undefined) {
-        state.statusLinks.write(sessionId, stable, state.newestTrees?.cached(sessionId)?.sourceTokens);
+        const tree = state.newestTrees?.cached(sessionId);
+        let tokens = tree?.sourceTokens;
+        if (!tree && !state.newestTrees?.answered(sessionId)) {
+            const stored = readStatusPage(sessionId, state.statusLinks.dir, state.storageOwner);
+            if (stored?.url === stable)
+                tokens = stored.sourceTokens;
+        }
+        state.statusLinks.write(sessionId, stable, tokens, state.storageOwner);
         return;
     }
     const link = currentSessionLink(state, sessionId);
     if (link !== undefined)
-        state.statusLinks.write(sessionId, link.link, link.sourceTokens);
+        state.statusLinks.write(sessionId, link.link, link.sourceTokens, state.storageOwner);
     // Another server's stable link from before a restart, with nothing here to replace it.
-    else if (state.newestTrees?.answered(sessionId) && persistedSessionLink(state, sessionId)) {
-        state.statusLinks.remove(sessionId);
+    else if (state.newestTrees?.answered(sessionId)) {
+        if (persistedSessionLink(state, sessionId))
+            state.statusLinks.remove(sessionId);
+        else {
+            // A pinned URL can outlive the bounded source-page store.
+            const stored = readStatusPage(sessionId, state.statusLinks.dir, state.storageOwner);
+            if (stored?.sourceTokens !== undefined)
+                state.statusLinks.write(sessionId, stored.url, undefined, state.storageOwner);
+        }
     }
 }
 /**

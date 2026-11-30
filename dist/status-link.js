@@ -20,16 +20,16 @@ export function statusLinkDir() {
     return path.join(getConfigDir(), STATUS_LINK_DIR);
 }
 /** The atomic display record. Older proxies wrote only the public .url file. */
-export function readStatusPage(sessionId, dir) {
+export function readStatusPage(sessionId, dir = statusLinkDir(), fingerprint) {
     const url = readStatusLink(sessionId, dir);
     if (url === undefined)
         return undefined;
-    if (dir === undefined)
-        return { url }; // An older proxy supplied no account scope for counts.
+    if (!fingerprint)
+        return { url }; // A legacy proxy published only the bare URL.
     try {
         const page = JSON.parse(fs.readFileSync(path.join(dir, `${sessionId}.json`), "utf8"));
-        if (page?.url === url) {
-            return { url, sourceTokens: sourceTokens(page.sourceTokens) };
+        if (page?.fingerprint === fingerprint && page.url === url) {
+            return { url: page.url, sourceTokens: sourceTokens(page.sourceTokens) };
         }
     }
     catch {
@@ -91,15 +91,15 @@ export class StatusLinkFiles {
     dir;
     maxFiles;
     writes = 0;
-    constructor(dir, maxFiles = MAX_FILES) {
+    constructor(dir = statusLinkDir(), maxFiles = MAX_FILES) {
         this.dir = dir;
         this.maxFiles = maxFiles;
     }
     /** Record `url` as the session's link; writes only when it changed. Never throws. */
-    write(sessionId, url, tokens) {
+    write(sessionId, url, tokens, fingerprint) {
         if (!sessionId || !SESSION_ID.test(sessionId) || !url || !/^https?:\/\/\S+$/.test(url))
             return;
-        const record = JSON.stringify({ url, sourceTokens: sourceTokens(tokens) });
+        const record = JSON.stringify({ url, fingerprint, sourceTokens: fingerprint ? sourceTokens(tokens) : undefined });
         const display = path.join(this.dir, `${sessionId}.json`);
         const file = path.join(this.dir, `${sessionId}${STATUS_LINK_SUFFIX}`);
         try {
@@ -118,6 +118,18 @@ export class StatusLinkFiles {
         }
         catch {
             // A missed status-line link is never an error.
+        }
+    }
+    /** One local existence check on an active request. Read or write records only after pruning. */
+    async missing(sessionId) {
+        if (!SESSION_ID.test(sessionId))
+            return false;
+        try {
+            await fs.promises.access(path.join(this.dir, `${sessionId}${STATUS_LINK_SUFFIX}`));
+            return false;
+        }
+        catch (err) {
+            return err.code === "ENOENT";
         }
     }
     /** Remove the session's link (a stale one with nothing to replace it). Never throws. */

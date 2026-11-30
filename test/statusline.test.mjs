@@ -19,8 +19,8 @@ import {
 const URL1 = "https://memtree.ai/m/a8f362de";
 const URL2 = "https://memtree.ai/m/b9f0";
 const SESSION = "e32c1f3e-f811-468a-8d31-e4967cbf1219";
-const ITERM = { TERM_PROGRAM: "iTerm.app", TERM_PROGRAM_VERSION: "3.7.0" };
-const APPLE_TERMINAL = { TERM_PROGRAM: "Apple_Terminal" };
+const ITERM = { CCC_STATUSLINE_FINGERPRINT: "owner", TERM_PROGRAM: "iTerm.app", TERM_PROGRAM_VERSION: "3.7.0" };
+const APPLE_TERMINAL = { CCC_STATUSLINE_FINGERPRINT: "owner", TERM_PROGRAM: "Apple_Terminal" };
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "dist", "cli.js");
 
 function tmp() {
@@ -48,12 +48,12 @@ test("link files: written on change, read back, unsafe ids never name a file", (
 
 test("publishing a count change only writes the changed file, including after a restart", t => {
   const dir = tmp();
-  new StatusLinkFiles(dir).write(SESSION, URL1, 950000);
+  new StatusLinkFiles(dir).write(SESSION, URL1, 950000, "owner");
   const write = t.mock.method(fs, "writeFileSync");
   const resumed = new StatusLinkFiles(dir);
-  resumed.write(SESSION, URL1, 950000);
+  resumed.write(SESSION, URL1, 950000, "owner");
   assert.equal(write.mock.callCount(), 0);
-  resumed.write(SESSION, URL1, 9200000);
+  resumed.write(SESSION, URL1, 9200000, "owner");
   assert.equal(write.mock.callCount(), 1);
   assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), `9.2M · ${URL1}`);
 });
@@ -81,21 +81,53 @@ test("the status line reads old URL files, formats known sizes and rejects inval
   fs.writeFileSync(path.join(dir, `${SESSION}.url`), URL1 + "\n");
   assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), URL1);
   const files = new StatusLinkFiles(dir);
-  files.write(SESSION, URL1, 9200000);
+  files.write(SESSION, URL1, 9200000, "owner");
   assert.equal(linkSegment(SESSION, ITERM, dir), `\x1b]8;;${URL1}\x1b\\🌿 tree · 9.2M\x1b]8;;\x1b\\`);
   assert.equal(fs.readFileSync(path.join(dir, `${SESSION}.url`), "utf8"), URL1 + "\n");
-  files.write(SESSION, URL1, -1);
+  files.write(SESSION, URL1, -1, "owner");
   assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), URL1);
 });
 
 test("an older proxy replacing or removing the URL invalidates the display record", () => {
   const dir = tmp();
-  new StatusLinkFiles(dir).write(SESSION, URL1, 9200000);
+  new StatusLinkFiles(dir).write(SESSION, URL1, 9200000, "owner");
   const file = path.join(dir, `${SESSION}.url`);
   fs.writeFileSync(file, URL2 + "\n");
   assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), URL2);
   fs.unlinkSync(file);
   assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), "");
+});
+
+test("README shell snippet prints a count only for the matching URL and account", t => {
+  const home = tmp();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, ".claude-code-infinite", "statusline");
+  fs.mkdirSync(dir, { recursive: true });
+  const readme = fs.readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const snippet = readme.split("**Manage it yourself:**")[1].split("```sh\n")[1].split("```")[0];
+  const file = path.join(dir, SESSION);
+  fs.writeFileSync(file + ".url", URL1 + "\n");
+  fs.writeFileSync(file + ".json", JSON.stringify({ url: URL1, sourceTokens: 9200000, fingerprint: "owner" }));
+  function run(fingerprint) {
+    const shell = process.platform === "win32"
+      ? path.join(process.env.ProgramFiles, "Git", "bin", "sh.exe") : "sh";
+    const result = spawnSync(shell, ["-c", 'ccc() { "$NODE" "$CLI" "$@"; }\n' + snippet], {
+      encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home, CLI, NODE: process.execPath.replaceAll("\\", "/"),
+        input: JSON.stringify({ session_id: SESSION }), CCC_STATUSLINE_DIR: dir,
+        CCC_STATUSLINE_FINGERPRINT: fingerprint, CCC_STATUSLINE_LINK: "osc8", CCC_STATUSLINE_WRAPPED: "" },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    return result.stdout;
+  }
+  const label = (url, suffix = "") => ` | \x1b]8;;${url}\x1b\\🌿 tree${suffix}\x1b]8;;\x1b\\`;
+  assert.equal(run("owner"), label(URL1, " · 9.2M"));
+  assert.equal(run("other"), label(URL1));
+  fs.writeFileSync(file + ".url", URL2 + "\n");
+  assert.equal(run("owner"), label(URL2));
+  fs.unlinkSync(file + ".url");
+  assert.equal(run("owner"), "");
 });
 
 /** Craig's kind of status line: a shell command reading Claude Code's JSON from stdin. */
@@ -164,10 +196,11 @@ test("`ccc statusline` runs without the proxy and prints nothing for an unknown 
 test("a legacy proxy supplies only the bare URL when its account is unknown", () => {
   const home = tmp();
   const dir = path.join(home, ".claude-code-infinite", "statusline");
-  new StatusLinkFiles(dir).write(SESSION, URL1, 9200000);
+  new StatusLinkFiles(dir).write(SESSION, URL1, 9200000, "owner");
   const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home,
     CCC_STATUSLINE_LINK: "url" };
   delete env.CCC_STATUSLINE_DIR;
+  delete env.CCC_STATUSLINE_FINGERPRINT;
   const result = spawnSync(process.execPath, [CLI, "statusline"], {
     input: JSON.stringify({ session_id: SESSION }), encoding: "utf8", env,
   });

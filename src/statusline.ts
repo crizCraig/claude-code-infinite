@@ -61,15 +61,19 @@ export function statuslinePaths(env: NodeJS.ProcessEnv = process.env): Statuslin
   return { settings, links: env.CCC_STATUSLINE_DIR, saved: path.join(getConfigDir(), `statusline-${key}.json`) };
 }
 
-/** `ccc statusline [install|uninstall]`; returns the exit code. */
+/** Render the status line or manage its installation. */
 export async function statuslineMain(
   args: string[], paths = statuslinePaths(), out: (text: string) => unknown = writeStdout
 ): Promise<number> {
   const command = args[0];
   if (command === "install") return report(installStatusline(paths), out);
   if (command === "uninstall") return report(uninstallStatusline(paths), out);
+  if (command === "--link-only") {
+    if (!process.env[WRAPPED_ENV]) await out(linkSegment(sessionIdOf(await readStdin()), process.env, paths.links));
+    return 0;
+  }
   if (command !== undefined) {
-    await out("Usage: ccc statusline [install|uninstall]\n");
+    await out("Usage: ccc statusline [install|uninstall|--link-only]\n");
     return 2;
   }
   const { text, sessionId, url } = await statuslineOutput(await readStdin(), paths, process.env);
@@ -91,7 +95,7 @@ async function statuslineOutput(input: string, paths: StatuslinePaths, env: Node
   if (env[WRAPPED_ENV]) return { text: "", sessionId };
   const wrapped = savedStatusLine(savedFile(paths));
   const base = wrapped ? await runWrapped(wrapped.command, input) : "";
-  const page = readStatusPage(sessionId, paths.links);
+  const page = readStatusPage(sessionId, paths.links, env.CCC_STATUSLINE_FINGERPRINT);
   const url = page?.url;
   const segment = formatLink(page, env);
   return { sessionId, url, text: base && segment ? `${base}${STATUSLINE_SEPARATOR}${segment}` : base || segment };
@@ -101,7 +105,7 @@ async function statuslineOutput(input: string, paths: StatuslinePaths, env: Node
 export function linkSegment(
   sessionId: unknown, env: NodeJS.ProcessEnv = process.env, dir = env.CCC_STATUSLINE_DIR
 ): string {
-  return formatLink(readStatusPage(sessionId, dir), env);
+  return formatLink(readStatusPage(sessionId, dir, env.CCC_STATUSLINE_FINGERPRINT), env);
 }
 
 function formatLink(page: StatusLink | undefined, env: NodeJS.ProcessEnv): string {

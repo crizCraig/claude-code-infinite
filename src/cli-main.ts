@@ -25,7 +25,7 @@ import { FirstTreeMarker } from "./first-tree.js";
 import { StablePrefixStore } from "./prefix-store.js";
 import { ToolOutputStore } from "./tool-output-store.js";
 import { NewestTreeLookup } from "./memtree-newest.js";
-import { readStatusPage, statusLinkDir, StatusLinkFiles } from "./status-link.js";
+import { readStatusPage, StatusLinkFiles } from "./status-link.js";
 import { statusLineWantsLink, statuslinePaths } from "./statusline.js";
 import { autoInstallStatusline } from "./statusline-auto.js";
 import { ClaudeTranscriptUsage } from "./transcript-usage.js";
@@ -810,9 +810,9 @@ async function main() {
   const nativeOneMillionContext =
     claudeNativeOneMillionContextEnabled(process.env);
   const memtreeLinkPlacement = memtreeLinkPlacementFromEnv(process.env.CCC_MEMTREE_LINK);
-  const owner = memtree.storageIdentity;
-  const statusLinks = new StatusLinkFiles(path.join(statusLinkDir(), owner));
-  const memtreeLinkStore = new MemtreeLinkStore(path.join(getConfigDir(), "memtree-links", `${owner}.json`));
+  const fingerprint = memtree.storageIdentity;
+  const statusLinks = new StatusLinkFiles();
+  const memtreeLinkStore = new MemtreeLinkStore();
   const transcriptUsage = new ClaudeTranscriptUsage();
   // Opt-in HTTPS-proxy mode (Remote Control): skipped, with one line, where it can't work.
   const httpsProxy = httpsProxySessionFor(claudeArgs, config, isDebugMode);
@@ -1004,7 +1004,7 @@ async function main() {
   const child = spawnClaude(claude.command, childArgs, {
     env: withClaudeOnPath(
       { ...claudeChildEnv(process.env, `http://127.0.0.1:${proxy.port}`, proxyModeChild),
-        CCC_STATUSLINE_DIR: statusLinks.dir },
+        CCC_STATUSLINE_DIR: statusLinks.dir, CCC_STATUSLINE_FINGERPRINT: fingerprint },
       claude
     ),
     stdio: "inherit",
@@ -1128,7 +1128,7 @@ async function main() {
     const hint = exitResumeHint({
       interactive: interactiveUi,
       sessionId,
-      page: interactiveUi && memtreeLinkPlacement !== "off" ? readStatusPage(sessionId, statusLinks.dir) : undefined,
+      page: interactiveUi && memtreeLinkPlacement !== "off" ? readStatusPage(sessionId, statusLinks.dir, fingerprint) : undefined,
       mode,
       color: terminalSupportsColor(),
     });
