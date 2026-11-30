@@ -3041,7 +3041,7 @@ function statuslineFixture(t) {
       missingNode ? ["statusline"] : [cli, "statusline"], {
         input: JSON.stringify({ session_id: sessionId }), encoding: "utf8",
         env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home,
-          CCC_STATUSLINE_LINK: "url", CCC_STATUSLINE_WRAPPED: "", ...(missingNode ? { PATH: home } : {}) },
+          CCC_STATUSLINE_DIR: dir, CCC_STATUSLINE_LINK: "url", CCC_STATUSLINE_WRAPPED: "", ...(missingNode ? { PATH: home } : {}) },
       });
     assert.equal(result.status, missingNode ? 127 : 0, result.stderr);
     return result.stdout;
@@ -11668,6 +11668,35 @@ test("a resumed session keeps the stable link its status-line file already holds
     proxy.close();
     upstream.close();
   }
+});
+
+test("ordinary requests do no synchronous status-link I/O once the link is known", async t => {
+  const { dir, files } = statuslineFixture(t);
+  const stable = "https://staging.example/m/sessions/session-1";
+  let now = 0;
+  const { lookup, asked } = await newestLookup(q => ({
+    sessions: [{ ...sessionsItem(q, NEWEST_REQUEST_ID), links: { url: stable } }],
+  }), () => now);
+  const upstream = await mockUpstream();
+  t.after(() => upstream.close());
+  const proxy = await startProxy({
+    memtree: new MemtreeClient({ baseUrl: "http://127.0.0.1:1", apiKey: "k" }),
+    upstreamOrigin: upstream.origin, newestTrees: lookup, statusLinks: files, statusLinkRefresh: true,
+  });
+  t.after(() => proxy.close());
+  await lookup.settle("session-1");
+  now += 60001;
+  const calls = [];
+  for (const method of ["existsSync", "readFileSync", "writeFileSync", "statSync", "mkdirSync", "renameSync"]) {
+    const original = fs[method];
+    t.mock.method(fs, method, (...args) => {
+      if (String(args[0]).startsWith(dir)) calls.push(method);
+      return original(...args);
+    });
+  }
+  await postSessionMessages(proxy.port, [{ role: "user", content: "hello" }]);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(asked, ["session-1"], "the stable link needs no extra lookup");
 });
 
 test("a known stable link is written again when another process pruned the file", async () => {

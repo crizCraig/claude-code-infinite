@@ -47,7 +47,7 @@ export function statuslinePaths(env = process.env) {
     // One saved original per settings file, however it is reached (aliases, symlinks).
     const resolved = resolvedPath(settings);
     const key = createHash("sha256").update(resolved).digest("hex").slice(0, 12);
-    return { settings, saved: path.join(getConfigDir(), `statusline-${key}.json`) };
+    return { settings, links: env.CCC_STATUSLINE_DIR, saved: path.join(getConfigDir(), `statusline-${key}.json`) };
 }
 /** `ccc statusline [install|uninstall]`; returns the exit code. */
 export async function statuslineMain(args, paths = statuslinePaths(), out = writeStdout) {
@@ -81,7 +81,7 @@ async function statuslineOutput(input, paths, env) {
     return { sessionId, url, text: base && segment ? `${base}${STATUSLINE_SEPARATOR}${segment}` : base || segment };
 }
 /** ` 🌿 tree` linked to the session's page, or the URL; "" with no cached link. */
-export function linkSegment(sessionId, env = process.env, dir) {
+export function linkSegment(sessionId, env = process.env, dir = env.CCC_STATUSLINE_DIR) {
     return formatLink(readStatusPage(sessionId, dir), env);
 }
 function formatLink(page, env) {
@@ -384,7 +384,8 @@ export function statusLineWantsLink(settingsFile = statuslinePaths().settings) {
     const command = (readJson(settingsFile)
         ?.statusLine)?.command;
     return typeof command === "string" &&
-        (CCC_STATUSLINE.test(command) || command.includes(".claude-code-infinite/statusline"));
+        (CCC_STATUSLINE.test(command) || command.includes(".claude-code-infinite/statusline") ||
+            command.includes("CCC_STATUSLINE_DIR"));
 }
 function writeStdout(text) {
     return new Promise((resolve, reject) => process.stdout.write(text, err => err ? reject(err) : resolve()));

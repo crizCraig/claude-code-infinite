@@ -11,24 +11,33 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { getConfigDir } from "./config.js";
 export const MEMTREE_LINKS_MAX_SESSIONS = 200;
 export class MemtreeLinkStore {
     filePath;
     maxSessions;
-    constructor(filePath = path.join(getConfigDir(), "memtree-links.json"), maxSessions = MEMTREE_LINKS_MAX_SESSIONS) {
+    entries;
+    constructor(filePath, maxSessions = MEMTREE_LINKS_MAX_SESSIONS) {
         this.filePath = filePath;
         this.maxSessions = maxSessions;
+        this.entries = this.readAll();
+    }
+    /** Pick up pages another process wrote before an in-app resume. */
+    reload() {
+        this.entries = this.readAll();
     }
     get(sessionId) {
-        const entry = this.readAll()[sessionId];
+        const entry = this.entries[sessionId];
         return isStoredLink(entry) ? entry : undefined;
     }
     /** Whether any session other than `sessionId` has a stored page. */
     hasOtherSession(sessionId) {
-        return Object.entries(this.readAll()).some(([id, v]) => id !== sessionId && isStoredLink(v));
+        return Object.entries(this.entries).some(([id, v]) => id !== sessionId && isStoredLink(v));
     }
     put(sessionId, link) {
+        const cached = this.get(sessionId);
+        if (cached && cached.url === link.url && cached.sourceTokens === link.sourceTokens &&
+            cached.index === link.index && cached.compressed === link.compressed)
+            return;
         try {
             const all = this.readAll();
             all[sessionId] = { ...link, updatedAt: new Date().toISOString() };
@@ -36,11 +45,13 @@ export class MemtreeLinkStore {
                 .filter(([, v]) => isStoredLink(v))
                 .sort(([, a], [, b]) => b.updatedAt.localeCompare(a.updatedAt))
                 .slice(0, this.maxSessions);
+            const entries = Object.fromEntries(kept);
             fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
             // Write-then-rename so a concurrent reader never sees a torn file.
             const tmp = `${this.filePath}.${process.pid}.tmp`;
-            fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(kept)), { mode: 0o600 });
+            fs.writeFileSync(tmp, JSON.stringify(entries), { mode: 0o600 });
             fs.renameSync(tmp, this.filePath);
+            this.entries = entries;
         }
         catch {
             // A lost link is a missed convenience, never an error.

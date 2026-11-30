@@ -46,6 +46,18 @@ test("link files: written on change, read back, unsafe ids never name a file", (
   assert.equal(readStatusLink(undefined, dir), undefined);
 });
 
+test("publishing a count change only writes the changed file, including after a restart", t => {
+  const dir = tmp();
+  new StatusLinkFiles(dir).write(SESSION, URL1, 950000);
+  const write = t.mock.method(fs, "writeFileSync");
+  const resumed = new StatusLinkFiles(dir);
+  resumed.write(SESSION, URL1, 950000);
+  assert.equal(write.mock.callCount(), 0);
+  resumed.write(SESSION, URL1, 9200000);
+  assert.equal(write.mock.callCount(), 1);
+  assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), `9.2M · ${URL1}`);
+});
+
 test("link files stay bounded", () => {
   const dir = tmp();
   const files = new StatusLinkFiles(dir, 3);
@@ -74,6 +86,16 @@ test("the status line reads old URL files, formats known sizes and rejects inval
   assert.equal(fs.readFileSync(path.join(dir, `${SESSION}.url`), "utf8"), URL1 + "\n");
   files.write(SESSION, URL1, -1);
   assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), URL1);
+});
+
+test("an older proxy replacing or removing the URL invalidates the display record", () => {
+  const dir = tmp();
+  new StatusLinkFiles(dir).write(SESSION, URL1, 9200000);
+  const file = path.join(dir, `${SESSION}.url`);
+  fs.writeFileSync(file, URL2 + "\n");
+  assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), URL2);
+  fs.unlinkSync(file);
+  assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), "");
 });
 
 /** Craig's kind of status line: a shell command reading Claude Code's JSON from stdin. */
@@ -137,6 +159,20 @@ test("`ccc statusline` runs without the proxy and prints nothing for an unknown 
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, "");
+});
+
+test("a legacy proxy supplies only the bare URL when its account is unknown", () => {
+  const home = tmp();
+  const dir = path.join(home, ".claude-code-infinite", "statusline");
+  new StatusLinkFiles(dir).write(SESSION, URL1, 9200000);
+  const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home,
+    CCC_STATUSLINE_LINK: "url" };
+  delete env.CCC_STATUSLINE_DIR;
+  const result = spawnSync(process.execPath, [CLI, "statusline"], {
+    input: JSON.stringify({ session_id: SESSION }), encoding: "utf8", env,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, URL1);
 });
 
 test("newest-tree lookups run in the background long enough for the slow sessions query", async () => {

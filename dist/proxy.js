@@ -1100,6 +1100,7 @@ onlyEvent) {
             ? restoreModelNotices(state, parsed) : Promise.resolve();
         // A resume waits briefly for the newest tree; a fresh session has none to wait for.
         if (parsed.agent_id === undefined && parsed.source === "resume") {
+            state.memtreeLinkStore?.reload();
             await state.newestTrees?.settle(parsed.session_id);
         }
         const line = joinNoticeLines(resumeLinkLine(state, parsed), resumePaymentNotice(state, parsed), extraSessionStartLine(state.sessionStartNotice, parsed));
@@ -1441,14 +1442,9 @@ async function handleMessages(req, res, opts, upstream, state) {
         });
     }
     else if (state.statusLinks && state.statusLinkRefresh) {
-        // Keeps the status line's link fresh through long tool runs: answers from the cache,
-        // refreshing in the background at most once a minute (NEWEST_TREE_TTL_MS). A session
-        // whose stable link is known needs no lookup (that link never changes), only its file
-        // written again if another ccc process pruned it (a local read; Codex r9).
+        // A stable link needs no refresh here. Lookup and compression results publish changes.
         const sessionId = requestSessionId(req);
-        if (sessionId && state.stableSessionLinks.has(sessionId))
-            publishStatusLink(state, sessionId);
-        else
+        if (sessionId && !state.stableSessionLinks.has(sessionId))
             state.newestTrees?.peek(sessionId);
     }
     const isLocalBashCommand = isLocalBashCommandTurn(messages);

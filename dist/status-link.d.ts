@@ -14,14 +14,12 @@ export declare function recentlyRenderedLink(sessionId: string, since: number, d
 export declare class StatusLinkFiles {
     readonly dir: string;
     private readonly maxFiles;
-    private readonly written;
     private writes;
-    constructor(dir?: string, maxFiles?: number);
+    constructor(dir: string, maxFiles?: number);
     /** Record `url` as the session's link; writes only when it changed. Never throws. */
     write(sessionId: string | undefined, url: string | undefined, tokens?: number): void;
     /** Remove the session's link (a stale one with nothing to replace it). Never throws. */
     remove(sessionId: string): void;
-    private remember;
     /** Keep the newest maxFiles links (by modification time). */
     private prune;
 }

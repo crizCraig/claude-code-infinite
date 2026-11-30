@@ -25,7 +25,7 @@ import { FirstTreeMarker } from "./first-tree.js";
 import { StablePrefixStore } from "./prefix-store.js";
 import { ToolOutputStore } from "./tool-output-store.js";
 import { NewestTreeLookup } from "./memtree-newest.js";
-import { readStatusPage, StatusLinkFiles } from "./status-link.js";
+import { readStatusPage, statusLinkDir, StatusLinkFiles } from "./status-link.js";
 import { statusLineWantsLink, statuslinePaths } from "./statusline.js";
 import { autoInstallStatusline } from "./statusline-auto.js";
 import { ClaudeTranscriptUsage } from "./transcript-usage.js";
@@ -810,7 +810,9 @@ async function main() {
   const nativeOneMillionContext =
     claudeNativeOneMillionContextEnabled(process.env);
   const memtreeLinkPlacement = memtreeLinkPlacementFromEnv(process.env.CCC_MEMTREE_LINK);
-  const memtreeLinkStore = new MemtreeLinkStore();
+  const owner = memtree.storageIdentity;
+  const statusLinks = new StatusLinkFiles(path.join(statusLinkDir(), owner));
+  const memtreeLinkStore = new MemtreeLinkStore(path.join(getConfigDir(), "memtree-links", `${owner}.json`));
   const transcriptUsage = new ClaudeTranscriptUsage();
   // Opt-in HTTPS-proxy mode (Remote Control): skipped, with one line, where it can't work.
   const httpsProxy = httpsProxySessionFor(claudeArgs, config, isDebugMode);
@@ -867,7 +869,7 @@ async function main() {
       memtree.fetchMemTree(path, "application/json", signal)
     ),
     // The link Claude Code's status line shows (`ccc statusline`), refreshed as trees finish.
-    statusLinks: new StatusLinkFiles(),
+    statusLinks,
     // Per-request refreshes (a sessions lookup a minute) only for status lines that show it.
     statusLinkRefresh: process.env.CCC_STATUSLINE_REFRESH === "1" || statusLineWantsLink(),
     // Stop omits the routine link only when `ccc statusline` rendered it in this interactive run.
@@ -1001,7 +1003,8 @@ async function main() {
   proxyModeChild = httpsProxyChild(httpsProxy, proxy.port, isDebugMode);
   const child = spawnClaude(claude.command, childArgs, {
     env: withClaudeOnPath(
-      claudeChildEnv(process.env, `http://127.0.0.1:${proxy.port}`, proxyModeChild),
+      { ...claudeChildEnv(process.env, `http://127.0.0.1:${proxy.port}`, proxyModeChild),
+        CCC_STATUSLINE_DIR: statusLinks.dir },
       claude
     ),
     stdio: "inherit",
@@ -1125,7 +1128,7 @@ async function main() {
     const hint = exitResumeHint({
       interactive: interactiveUi,
       sessionId,
-      page: interactiveUi && memtreeLinkPlacement !== "off" ? readStatusPage(sessionId) : undefined,
+      page: interactiveUi && memtreeLinkPlacement !== "off" ? readStatusPage(sessionId, statusLinks.dir) : undefined,
       mode,
       color: terminalSupportsColor(),
     });
