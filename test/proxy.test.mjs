@@ -11374,12 +11374,15 @@ test("a resumed session links its newest tree, while MCP resumes from the stored
 
 test("the status line's link file follows the session's page, then its newest tree", async () => {
   const { StatusLinkFiles, readStatusLink } = await import("../dist/status-link.js");
+  const { linkSegment } = await import("../dist/statusline.js");
   const fs = await import("node:fs");
   const os = await import("node:os");
   const pathMod = await import("node:path");
   const dir = fs.mkdtempSync(pathMod.join(os.tmpdir(), "ccc-statusline-"));
   const upstream = await mockUpstream();
-  const memtreeSrv = await mockMemtree(200, compressedOnce, pageHeaders(PAGE_URL_1, "index-a"));
+  const memtreeSrv = await mockMemtree(200, compressedOnce, {
+    ...pageHeaders(PAGE_URL_1, "index-a"), "x-polychat-memtree-source-tokens": "950000",
+  });
   const memtree = new MemtreeClient({ baseUrl: memtreeSrv.origin, apiKey: "k" });
   // The newest-tree lookup answers only once asked to (the server's slow sessions query).
   let release;
@@ -11398,12 +11401,16 @@ test("the status line's link file follows the session's page, then its newest tr
     await armMainTurn(proxy, "turn two", "prompt-1");
     await postSessionMessages(proxy.port, followupTurn("turn two"));
     assert.equal(readStatusLink("session-1", dir), PAGE_URL_1, "the compress answer's page");
+    assert.equal(linkSegment("session-1", { CCC_STATUSLINE_LINK: "url" }, dir),
+      `950k tokens · ${PAGE_URL_1}`);
     release();
     for (let i = 0; i < 50 && readStatusLink("session-1", dir) !== NEWEST_URL; i++) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     assert.equal(readStatusLink("session-1", dir), NEWEST_URL,
       "the background lookup's newest tree, with no turn ending");
+    assert.equal(linkSegment("session-1", { CCC_STATUSLINE_LINK: "url" }, dir), NEWEST_URL,
+      "the new tree did not report a size; never reuse the compress page's count");
   } finally {
     proxy.close();
     upstream.close();
@@ -11468,6 +11475,44 @@ async function heartbeatProxy(t, { stable, ...options } = {}) {
   return { ...fixture, stop: () => postHook(proxy, stopHook("prompt")) };
 }
 
+test("the same stable link tracks its newest tree's count using only existing lookups", async t => {
+  const { files, render } = statuslineFixture(t);
+  const stable = "https://staging.example/m/sessions/session-1";
+  let now = 1;
+  let tokens = 950000;
+  const { lookup, asked } = await newestLookup(q => {
+    const item = sessionsItem(q, NEWEST_REQUEST_ID);
+    item.links = { url: stable };
+    item.latest_tree.source_tokens = tokens;
+    return { sessions: [item] };
+  }, () => now);
+  const opened = [];
+  const proxy = await startProxy({
+    memtree: new MemtreeClient({ baseUrl: "http://127.0.0.1:1", apiKey: "k" }),
+    newestTrees: lookup, statusLinks: files, memtreeLinkPlacement: "stop",
+    openUrl: url => opened.push(url),
+  });
+  t.after(() => proxy.close());
+  await lookup.settle("session-1");
+  assert.equal(render(), `950k tokens · ${stable}`);
+  tokens = 9200000;
+  now += 60001;
+  await lookup.settle("session-1");
+  assert.equal(render(), `9.2M tokens · ${stable}`);
+  const stop = await postHook(proxy, stopHook("prompt"));
+  assert.ok(stripAnsi(stop.body.systemMessage).includes(`9.2M tokens · ${NEWEST_URL}`));
+  const start = await postHook(proxy, { hook_event_name: "SessionStart", source: "resume" });
+  assert.ok(stripAnsi(start.body.systemMessage).includes(`9.2M tokens · ${NEWEST_URL}`));
+  const view = await postHook(proxy, { hook_event_name: "UserPromptSubmit", prompt: "/memtree-view" });
+  assert.ok(stripAnsi(view.body.reason).includes(`9.2M tokens · ${NEWEST_URL}`));
+  assert.deepEqual(opened, [NEWEST_URL]);
+  assert.equal(asked.length, 2);
+  tokens = undefined;
+  now += 60001;
+  await lookup.settle("session-1");
+  assert.equal(render(), stable, "the next lookup can have an unknown size at the same URL");
+});
+
 function assertStopLink(reply) {
   assert.equal(reply.status, 200);
   assert.ok(stripAnsi(reply.body.systemMessage).includes(NEWEST_URL));
@@ -11486,6 +11531,7 @@ test("a blank status line clears a previous render", async t => {
   const { stop, files, dir, render } = await heartbeatProxy(t);
   assert.equal(render(), NEWEST_URL);
   fs.unlinkSync(path.join(dir, "session-1.url"));
+  fs.unlinkSync(path.join(dir, "session-1.json"));
   assert.equal(render(), "");
   files.write("session-1", NEWEST_URL);
   assertStopLink(await stop());

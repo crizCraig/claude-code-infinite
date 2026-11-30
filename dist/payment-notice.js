@@ -12,6 +12,7 @@
  * typically repeats on every request, so an unthrottled notice would spam
  * every turn.
  */
+import { tokenLabel } from "./tree-tokens.js";
 import { sanitizeNoticeDetail } from "./notices.js";
 import { customPricingInstructions, extractPaymentUrl, FALLBACK_SUBSCRIBE_URL, withCheckoutSource, } from "./payment-gate.js";
 /**
@@ -60,8 +61,10 @@ export function paymentNoticeText(detail, memtreeUrl, options = {}) {
     lines.push(options.overBudget ? PAYMENT_OVER_BUDGET_LINE : PAYMENT_CONTINUES_LINE);
     if (account)
         lines.push(account);
-    if (memtreeUrl)
-        lines.push(PAYMENT_PAGE_LABEL, `  ${memtreeUrl}`);
+    if (memtreeUrl) {
+        const size = tokenLabel(options.sourceTokens);
+        lines.push(size ? `${PAYMENT_PAGE_LABEL} · ${size}` : PAYMENT_PAGE_LABEL, `  ${memtreeUrl}`);
+    }
     return lines.join("\n");
 }
 /**

@@ -8,6 +8,7 @@
  * that never render text (for example, a tool-only response).
  */
 
+import { countedLink } from "./tree-tokens.js";
 import { CLAUDE_PID_HEADER } from "./host-session.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -168,6 +169,7 @@ export interface SuccessLink {
   /** What makes this link news — e.g. the index it stands for, not its URL. */
   key: string;
   link: string;
+  sourceTokens?: number;
   /**
    * A short hint shown after the link, e.g.
    * "not used to compress this session" when the turn behind the page was
@@ -590,7 +592,7 @@ export class NoticeDeliveryQueue {
     delivered.successPage = noticePageIdentity(link.link);
     delivered.trailer = link.key;
     delivered.trailerUrl = link.link;
-    const below = first ? this.firstTreeNotice(link.link, sessionId) : urlLine(link.link);
+    const below = first ? this.firstTreeNotice(link, sessionId) : urlLine(countedLink(link.link, link.sourceTokens));
     return `${this.styleSuccess(text)}\n${below}`;
   }
 
@@ -648,7 +650,7 @@ export class NoticeDeliveryQueue {
     if (!first && statusLineShows?.(link.link)) return undefined;
     delivered.trailer = link.key;
     delivered.trailerUrl = link.link;
-    if (first) return this.firstTreeNotice(link.link, sessionId);
+    if (first) return this.firstTreeNotice(link, sessionId);
     const label = isNew ? this.newLinkLabel() : this.styleDim(LINK_LABEL);
     return this.linkNotice(label, link);
   }
@@ -662,11 +664,11 @@ export class NoticeDeliveryQueue {
    * The session's first tree: bold leaf title, the value in one line, the
    * URL below; for the user's first tree ever, one dim line on what to do.
    */
-  private firstTreeNotice(url: string, sessionId: string | undefined): string {
+  private firstTreeNotice(link: SuccessLink, sessionId: string | undefined): string {
     const title = this.color
       ? `${ANSI_BOLD}${this.styleSuccess(FIRST_TREE_TITLE)}${ANSI_NORMAL_INTENSITY}`
       : FIRST_TREE_TITLE;
-    const notice = linkLines(title, url, FIRST_TREE_VALUE);
+    const notice = linkLines(title, countedLink(link.link, link.sourceTokens), FIRST_TREE_VALUE);
     const firstEver = this.askIntro((intro) => intro.isFirstEver(sessionId)) === true;
     this.askIntro((intro) => intro.markShown(sessionId));
     return firstEver ? `${notice}\n  ${this.styleDim(FIRST_EVER_HINT)}` : notice;
@@ -683,7 +685,7 @@ export class NoticeDeliveryQueue {
 
   /** The link notice with its note dim. */
   private linkNotice(label: string, link: SuccessLink): string {
-    return linkLines(label, link.link, link.note && this.styleDim(link.note));
+    return linkLines(label, countedLink(link.link, link.sourceTokens), link.note && this.styleDim(link.note));
   }
 
   private styleDim(text: string): string {

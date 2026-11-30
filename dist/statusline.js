@@ -23,7 +23,8 @@ import os from "node:os";
 import path from "node:path";
 import { getConfigDir } from "./config.js";
 import { terminalSupportsHyperlinks } from "./hooks.js";
-import { readStatusLink, recordStatuslineRender } from "./status-link.js";
+import { tokenLabel, countedLink } from "./tree-tokens.js";
+import { readStatusPage, recordStatuslineRender } from "./status-link.js";
 /** What `install` puts in settings.json. */
 export const STATUSLINE_COMMAND = "ccc statusline";
 /** The link's text where the terminal shows OSC 8 hyperlinks. */
@@ -74,20 +75,26 @@ async function statuslineOutput(input, paths, env) {
         return { text: "", sessionId };
     const wrapped = savedStatusLine(savedFile(paths));
     const base = wrapped ? await runWrapped(wrapped.command, input) : "";
-    const url = readStatusLink(sessionId, paths.links);
-    const segment = formatLink(url, env);
+    const page = readStatusPage(sessionId, paths.links);
+    const url = page?.url;
+    const segment = formatLink(page, env);
     return { sessionId, url, text: base && segment ? `${base}${STATUSLINE_SEPARATOR}${segment}` : base || segment };
 }
 /** ` 🌿 tree` linked to the session's page, or the URL; "" with no cached link. */
 export function linkSegment(sessionId, env = process.env, dir) {
-    return formatLink(readStatusLink(sessionId, dir), env);
+    return formatLink(readStatusPage(sessionId, dir), env);
 }
-function formatLink(url, env) {
-    if (!url)
+function formatLink(page, env) {
+    if (!page)
         return "";
+    const { url, sourceTokens } = page;
     const mode = env.CCC_STATUSLINE_LINK;
     const osc8 = mode === "osc8" || (mode !== "url" && terminalSupportsHyperlinks(env, { isTTY: true }));
-    return osc8 ? `\x1b]8;;${url}\x1b\\${STATUSLINE_LABEL}\x1b]8;;\x1b\\` : url;
+    if (!osc8)
+        return countedLink(url, sourceTokens);
+    const size = tokenLabel(sourceTokens);
+    const label = size ? `${STATUSLINE_LABEL} · ${size}` : STATUSLINE_LABEL;
+    return `\x1b]8;;${url}\x1b\\${label}\x1b]8;;\x1b\\`;
 }
 /**
  * Point Claude Code's statusLine at `ccc statusline`, saving the current one to wrap.

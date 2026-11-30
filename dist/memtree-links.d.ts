@@ -1,6 +1,7 @@
 export interface StoredMemtreeLink {
     url: string;
     index: string;
+    sourceTokens?: number;
     compressed: boolean;
     updatedAt: string;
 }

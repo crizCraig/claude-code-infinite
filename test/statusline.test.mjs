@@ -42,7 +42,7 @@ test("link files: written on change, read back, unsafe ids never name a file", (
   files.write(SESSION, "javascript:alert(1)");
   assert.equal(readStatusLink("../evil", dir), undefined);
   assert.equal(readStatusLink(SESSION, dir), URL2);
-  assert.deepEqual(fs.readdirSync(dir), [`${SESSION}.url`]);
+  assert.deepEqual(fs.readdirSync(dir).sort(), [`${SESSION}.json`, `${SESSION}.url`]);
   assert.equal(readStatusLink(undefined, dir), undefined);
 });
 
@@ -50,7 +50,7 @@ test("link files stay bounded", () => {
   const dir = tmp();
   const files = new StatusLinkFiles(dir, 3);
   for (let i = 0; i < 25; i++) files.write(`s${i}`, `${URL1}${i}`);
-  assert.ok(fs.readdirSync(dir).length <= 3 + 20, "pruned every 20 writes");
+  assert.ok(fs.readdirSync(dir).filter(n => n.endsWith(".url")).length <= 3 + 20, "pruned every 20 writes");
 });
 
 test("segment: an OSC 8 link where the terminal has them, else the URL; nothing without a link", () => {
@@ -62,6 +62,18 @@ test("segment: an OSC 8 link where the terminal has them, else the URL; nothing 
     `\x1b]8;;${URL1}\x1b\\🌿 tree\x1b]8;;\x1b\\`);
   assert.equal(linkSegment(SESSION, { ...ITERM, CCC_STATUSLINE_LINK: "url" }, dir), URL1);
   assert.equal(linkSegment("other", ITERM, dir), "");
+});
+
+test("the status line reads old URL files, formats known sizes and rejects invalid counts", () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, `${SESSION}.url`), URL1 + "\n");
+  assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), URL1);
+  const files = new StatusLinkFiles(dir);
+  files.write(SESSION, URL1, 9200000);
+  assert.equal(linkSegment(SESSION, ITERM, dir), `\x1b]8;;${URL1}\x1b\\🌿 tree · 9.2M tokens\x1b]8;;\x1b\\`);
+  assert.equal(fs.readFileSync(path.join(dir, `${SESSION}.url`), "utf8"), URL1 + "\n");
+  files.write(SESSION, URL1, -1);
+  assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), URL1);
 });
 
 /** Craig's kind of status line: a shell command reading Claude Code's JSON from stdin. */

@@ -22,6 +22,7 @@
  * background; `settle` waits a bounded time, for hooks that can afford it.
  * Every failure reads as "unknown" and callers fall back to the source page.
  */
+import { sourceTokens } from "./tree-tokens.js";
 /** Seconds-scale freshness: trees complete every few turns, a link may lag one. */
 export const NEWEST_TREE_TTL_MS = 60_000;
 /** A server without the endpoint (404/405) is not asked again for this long. */
@@ -94,6 +95,10 @@ export class NewestTreeLookup {
     /** Whether the server has answered for this session (a tree or its absence). */
     answered(sessionId) {
         return this.entries.get(sessionId)?.answered === true;
+    }
+    /** Read the last answer without starting a refresh (stable status-line links). */
+    cached(sessionId) {
+        return this.entries.get(sessionId)?.tree;
     }
     /** The cached answer, refreshing in the background when stale. Never waits. */
     peek(sessionId) {
@@ -304,7 +309,9 @@ export function newestTreeFrom(body, sessionId) {
         return undefined;
     const key = typeof tree.ref === "string" && tree.ref ? tree.ref : tree.request_id;
     const sessionUrl = sessionUrlFrom(item);
-    return sessionUrl ? { url, key, sessionUrl } : { url, key };
+    const tokens = sourceTokens(tree.source_tokens);
+    return { url, key, ...(sessionUrl && { sessionUrl }),
+        ...(tokens !== undefined && { sourceTokens: tokens }) };
 }
 /** A sessions item's stable link (`links.url`, polychat's /m/sessions/<id>), validated. */
 export function sessionUrlFrom(item) {

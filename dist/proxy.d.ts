@@ -350,6 +350,7 @@ export interface RunningProxy {
  * index until the request's own tree is built, so it is safe to link at once.
  */
 interface MemtreePage {
+    sourceTokens?: number;
     sessionId?: string;
     url: string;
     /** `X-Polychat-Memtree-Index`: what the link is news about. */

@@ -44,6 +44,7 @@ export declare function pausedCompactionText(detail: string, styleUrl: (url: str
  */
 export declare function paymentNoticeText(detail: string, memtreeUrl?: string, options?: {
     overBudget?: boolean;
+    sourceTokens?: number;
 }): string;
 /**
  * The checkout link in a 402 detail (the server's payment prompt carries a

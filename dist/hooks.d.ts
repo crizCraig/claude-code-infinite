@@ -87,6 +87,7 @@ export interface SuccessLink {
     /** What makes this link news — e.g. the index it stands for, not its URL. */
     key: string;
     link: string;
+    sourceTokens?: number;
     /**
      * A short hint shown after the link, e.g.
      * "not used to compress this session" when the turn behind the page was

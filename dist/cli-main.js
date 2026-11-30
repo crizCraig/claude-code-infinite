@@ -23,7 +23,7 @@ import { FirstTreeMarker } from "./first-tree.js";
 import { StablePrefixStore } from "./prefix-store.js";
 import { ToolOutputStore } from "./tool-output-store.js";
 import { NewestTreeLookup } from "./memtree-newest.js";
-import { StatusLinkFiles } from "./status-link.js";
+import { readStatusPage, StatusLinkFiles } from "./status-link.js";
 import { statusLineWantsLink, statuslinePaths } from "./statusline.js";
 import { autoInstallStatusline } from "./statusline-auto.js";
 import { ClaudeTranscriptUsage } from "./transcript-usage.js";
@@ -926,9 +926,11 @@ async function main() {
             diagnostics.record("claude_exit", claudeExitFields(code, signal, claudeStartedAt));
         }
         // Under Claude Code's own "claude --resume <id>", which would skip MemTree.
+        const sessionId = proxy.mainSessionId();
         const hint = exitResumeHint({
             interactive: interactiveUi,
-            sessionId: proxy.mainSessionId(),
+            sessionId,
+            page: interactiveUi && memtreeLinkPlacement !== "off" ? readStatusPage(sessionId) : undefined,
             mode,
             color: terminalSupportsColor(),
         });

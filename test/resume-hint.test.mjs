@@ -60,3 +60,12 @@ test("after Claude Code exits: interactive sessions with a known id, with ccc's 
     undefined
   );
 });
+
+test("exit prints the cached link and optional count only in interactive sessions", () => {
+  const opts = { interactive: true, sessionId: ID, mode: "production", color: false };
+  const url = "https://memtree.dev/m/example";
+  assert.ok(exitResumeHint({ ...opts, page: { url, sourceTokens: 9200000 } })
+    .endsWith(`🌿 MemTree · 9.2M tokens · ${url}\n`));
+  assert.ok(exitResumeHint({ ...opts, page: { url } }).endsWith(`🌿 MemTree · ${url}\n`));
+  assert.equal(exitResumeHint({ ...opts, interactive: false, page: { url } }), undefined);
+});

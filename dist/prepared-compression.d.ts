@@ -43,6 +43,7 @@ export interface Prepared<P> {
         url: string;
         index: string;
         seq: number;
+        sourceTokens?: number;
     };
 }
 /** What the planner's size says about preparing for a session. */

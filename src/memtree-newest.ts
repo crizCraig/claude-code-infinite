@@ -23,6 +23,8 @@
  * Every failure reads as "unknown" and callers fall back to the source page.
  */
 
+import { sourceTokens } from "./tree-tokens.js";
+
 /** Seconds-scale freshness: trees complete every few turns, a link may lag one. */
 export const NEWEST_TREE_TTL_MS = 60_000;
 /** A server without the endpoint (404/405) is not asked again for this long. */
@@ -48,6 +50,7 @@ export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export interface NewestTree {
   /** The server-selected page, including its pinned namespace and source. */
   url: string;
+  sourceTokens?: number;
   /** What makes the link news: the pinned tree ref. */
   key: string;
   /**
@@ -135,6 +138,11 @@ export class NewestTreeLookup {
   /** Whether the server has answered for this session (a tree or its absence). */
   answered(sessionId: string): boolean {
     return this.entries.get(sessionId)?.answered === true;
+  }
+
+  /** Read the last answer without starting a refresh (stable status-line links). */
+  cached(sessionId: string): NewestTree | undefined {
+    return this.entries.get(sessionId)?.tree;
   }
 
   /** The cached answer, refreshing in the background when stale. Never waits. */
@@ -327,7 +335,7 @@ export function newestTreeFrom(body: unknown, sessionId: string): NewestTree | u
     (s) => s && typeof s === "object" && (s as { session_id?: unknown }).session_id === sessionId
   ) as { latest_tree?: unknown } | undefined;
   const tree = item?.latest_tree as
-    | { request_id?: unknown; ref?: unknown; links?: { url?: unknown } }
+    | { request_id?: unknown; ref?: unknown; source_tokens?: unknown; links?: { url?: unknown } }
     | null
     | undefined;
   if (!tree || typeof tree.request_id !== "string" || typeof tree.links?.url !== "string") {
@@ -337,7 +345,9 @@ export function newestTreeFrom(body: unknown, sessionId: string): NewestTree | u
   if (!url) return undefined;
   const key = typeof tree.ref === "string" && tree.ref ? tree.ref : tree.request_id;
   const sessionUrl = sessionUrlFrom(item);
-  return sessionUrl ? { url, key, sessionUrl } : { url, key };
+  const tokens = sourceTokens(tree.source_tokens);
+  return { url, key, ...(sessionUrl && { sessionUrl }),
+    ...(tokens !== undefined && { sourceTokens: tokens }) };
 }
 
 /** A sessions item's stable link (`links.url`, polychat's /m/sessions/<id>), validated. */

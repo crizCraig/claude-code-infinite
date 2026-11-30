@@ -41,6 +41,7 @@ export declare const SESSION_ID: RegExp;
 export interface NewestTree {
     /** The server-selected page, including its pinned namespace and source. */
     url: string;
+    sourceTokens?: number;
     /** What makes the link news: the pinned tree ref. */
     key: string;
     /**
@@ -86,6 +87,8 @@ export declare class NewestTreeLookup {
     private notifyAnswered;
     /** Whether the server has answered for this session (a tree or its absence). */
     answered(sessionId: string): boolean;
+    /** Read the last answer without starting a refresh (stable status-line links). */
+    cached(sessionId: string): NewestTree | undefined;
     /** The cached answer, refreshing in the background when stale. Never waits. */
     peek(sessionId: string | undefined): NewestTree | undefined;
     /** A fresh answer if one arrives within `waitMs`, else the cached one. */

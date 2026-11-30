@@ -3,6 +3,7 @@
  * "Resume this session with: claude --resume <id>": resuming with plain
  * `claude` would skip MemTree, so name the ccc form too.
  */
+import { countedLink } from "./tree-tokens.js";
 /** Claude Code session ids are UUIDs; anything else is not safe to print. */
 const RESUMABLE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 // The startup banner's colours (cli-main.ts printBanner): MemTree green, ccc orange.
@@ -13,11 +14,13 @@ const RESET = "\x1b[0m";
 export function exitResumeHint(opts) {
     if (!opts.interactive)
         return undefined;
-    return resumeHintText({
+    const resume = resumeHintText({
         sessionId: opts.sessionId,
         envPrefix: opts.mode === "production" ? undefined : opts.mode,
         color: opts.color,
     });
+    return resume && opts.page
+        ? `${resume}🌿 MemTree · ${countedLink(opts.page.url, opts.page.sourceTokens)}\n` : resume;
 }
 /** The hint to print, or undefined when there is no session id to offer. */
 export function resumeHintText(opts) {

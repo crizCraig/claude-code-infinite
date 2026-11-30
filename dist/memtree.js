@@ -16,6 +16,7 @@
  * amplify identical HTTP calls, and budget-changing inputs never reuse a
  * stale compression result.
  */
+import { sourceTokens } from "./tree-tokens.js";
 import { createHash } from "node:crypto";
 import { prepareFinalMessages, readFinalReply } from "./final-index.js";
 import { createRequire } from "node:module";
@@ -1758,6 +1759,8 @@ export class MemtreeClient {
             // body byte; absent on servers that predate the view.
             const memtreeUrl = response.headers.get("x-polychat-memtree-url") ?? undefined;
             const memtreeIndex = response.headers.get("x-polychat-memtree-index") ?? undefined;
+            const rawTokens = response.headers.get("x-polychat-memtree-source-tokens");
+            const tokens = rawTokens && /^\d+$/.test(rawTokens) ? sourceTokens(Number(rawTokens)) : undefined;
             this.unpaidDetail = null; // a success proves the key is paid (again)
             ok = true;
             if (!opts.indexOnly)
@@ -1783,6 +1786,7 @@ export class MemtreeClient {
             return {
                 ...json,
                 clientLatencyMs,
+                ...(tokens !== undefined && { sourceTokens: tokens }),
                 ...(memtreeUrl ? { memtreeUrl } : {}),
                 ...(memtreeIndex ? { memtreeIndex } : {}),
             };

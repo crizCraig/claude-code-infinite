@@ -47,6 +47,7 @@ import { refusalCause, refusalMessage } from "./refusal-reason.js";
 import { AGENT_RESULT_WAITING_LINE, LaneActivity, heavyRequestNoticeText } from "./lane-activity.js";
 import { LaneCacheClock, coldCacheSample, coldCacheWorthCompressing } from "./cold-cache.js";
 import { SlowUploads } from "./slow-upload.js";
+import { countedLink } from "./tree-tokens.js";
 import { readStatusLink, recentlyRenderedLink } from "./status-link.js";
 import { freshFailure, networkFailureOf, unreachableMessage, } from "./network-failure.js";
 import { createCountTokensSession, CountTokensCooldowns, plausibleSample, } from "./count-tokens.js";
@@ -1436,7 +1437,7 @@ async function handleMessages(req, res, opts, upstream, state) {
         state.newestTrees?.peek(sessionId);
         recapLinkAppenders.set(req, (streamedTextChars) => {
             const link = recapLink(state, sessionId);
-            return link ? recapLinkText(link.link, streamedTextChars, link.note) : undefined;
+            return link ? recapLinkText(countedLink(link.link, link.sourceTokens), streamedTextChars, link.note) : undefined;
         });
     }
     else if (state.statusLinks && state.statusLinkRefresh) {
@@ -2358,7 +2359,8 @@ async function handleMessages(req, res, opts, upstream, state) {
             (state.paymentNotice.due() || (overBudget && !nearWindowWarned(state, sessionId)))) {
             // A paused refusal of this very request withdraws it (refuseWholeRequest),
             // and any later one withdraws its near-window line.
-            const handle = state.notices.queueSuffix(paymentNoticeText(paymentDetail, recapLink(state, sessionId)?.link, { overBudget }), () => {
+            const page = recapLink(state, sessionId);
+            const handle = state.notices.queueSuffix(paymentNoticeText(paymentDetail, page?.link, { overBudget, sourceTokens: page?.sourceTokens }), () => {
                 state.paymentNotice.markShown();
                 if (overBudget && sessionId !== undefined)
                     addNearWindowWarned(state, sessionId);
@@ -2579,6 +2581,7 @@ function resumeLinkLine(state, input) {
             url: page.url,
             index: page.index,
             compressed: page.compressed,
+            sourceTokens: page.sourceTokens,
             seq: state.memtreeCallSeq,
         });
     }
@@ -2835,7 +2838,7 @@ function memtreeView(state, sessionId) {
         // The printed link below is the fallback.
     }
     // Blocked-prompt reasons need an explicit hyperlink in styled terminals.
-    return linkLines(LINK_LABEL, viewUrl(link.link), link.note);
+    return linkLines(LINK_LABEL, countedLink(viewUrl(link.link), link.sourceTokens), link.note);
 }
 /**
  * The usage dashboard link that `/memtree` ends with,
@@ -2861,8 +2864,8 @@ function sessionLink(state, sessionId, source) {
     const note = source && !source.compressed && state.unpaidDetail() === null
         ? { note: NOT_COMPRESSED_NOTE } : {};
     if (newest)
-        return { key: newest.key, link: newest.url, ...note };
-    return source ? { key: source.index, link: source.url, ...note } : undefined;
+        return { key: newest.key, link: newest.url, sourceTokens: newest.sourceTokens, ...note };
+    return source ? { key: source.index, link: source.url, sourceTokens: source.sourceTokens, ...note } : undefined;
 }
 /**
  * The recap's link: the session's newest tree like the Stop trailer, since the
@@ -2898,8 +2901,9 @@ function noteMemtreePage(state, seq, sessionId, result) {
     // A cached newest tree may predate this page; ask again (first, so the status line's
     // link is this page until the lookup answers).
     state.newestTrees?.invalidate(sessionId);
-    rememberMemtreePage(state, sessionId, { sessionId, url, index, compressed, seq });
-    state.memtreeLinkStore?.put(sessionId, { url, index, compressed });
+    const page = { url, index, compressed, sourceTokens: result?.sourceTokens };
+    rememberMemtreePage(state, sessionId, { ...page, sessionId, seq });
+    state.memtreeLinkStore?.put(sessionId, page);
 }
 /**
  * Record a compress answer's page as the source of the memory now forwarded
@@ -2928,9 +2932,14 @@ function rememberMemtreePage(state, sessionId, page) {
 function publishStatusLink(state, sessionId) {
     if (!state.statusLinks)
         return;
-    const link = stableSessionLink(state, sessionId) ?? currentSessionLink(state, sessionId);
+    const stable = stableSessionLink(state, sessionId);
+    if (stable !== undefined) {
+        state.statusLinks.write(sessionId, stable, state.newestTrees?.cached(sessionId)?.sourceTokens);
+        return;
+    }
+    const link = currentSessionLink(state, sessionId);
     if (link !== undefined)
-        state.statusLinks.write(sessionId, link);
+        state.statusLinks.write(sessionId, link.link, link.sourceTokens);
     // Another server's stable link from before a restart, with nothing here to replace it.
     else if (state.newestTrees?.answered(sessionId) && persistedSessionLink(state, sessionId)) {
         state.statusLinks.remove(sessionId);
@@ -3984,7 +3993,7 @@ async function awaitPreparation(state, sessionId, waitMs, compaction) {
 /** An adopted preparation's MemTree page becomes the session's memory source and page. */
 function notePreparedSource(state, sessionId, source) {
     const result = { messages: [], compressed: true, memtreeUrl: source.url,
-        memtreeIndex: source.index };
+        memtreeIndex: source.index, sourceTokens: source.sourceTokens };
     noteMemtreePage(state, source.seq, sessionId, result);
     noteMemorySource(state, source.seq, sessionId, result);
 }
@@ -4160,7 +4169,8 @@ function preparedFromResult(args, result) {
         modelContextLimit,
     };
     const source = result.memtreeUrl && result.memtreeIndex && args.linkSeq !== undefined
-        ? { url: result.memtreeUrl, index: result.memtreeIndex, seq: args.linkSeq } : undefined;
+        ? { url: result.memtreeUrl, index: result.memtreeIndex,
+            sourceTokens: result.sourceTokens, seq: args.linkSeq } : undefined;
     return { prefix, atTokens: args.tokens, triggerTokens: args.triggerTokens,
         ...(source ? { source } : {}) };
 }
@@ -5943,10 +5953,13 @@ function refusalCauseFor(args, inputTokens) {
         nextCompressBudgetMs,
     });
 }
+function displayedTreeLink(page) {
+    return page && countedLink(page.link, page.sourceTokens);
+}
 /** The session's MemTree page (refusal line, status line), as the trailers would show it. */
 function currentSessionLink(state, sessionId) {
     return sessionId === undefined ? undefined
-        : sessionLink(state, sessionId, currentMemtreePage(state, sessionId))?.link;
+        : sessionLink(state, sessionId, currentMemtreePage(state, sessionId));
 }
 /** Write the bounded fallback refusal (route-fallback.ts); always false. */
 function refuseWholeRequest(args, inputTokens, budgetTokens) {
@@ -5962,7 +5975,7 @@ function refuseWholeRequest(args, inputTokens, budgetTokens) {
             : offline ? unreachableRefusal(offline.message)
                 : args.state.fallbackFailures.fail(args.routeKey, { awaitingIndex: args.rec.indexBehind === true,
                     indexSecondsLeft: activeIndexWaits.get(args.rec),
-                    refusalMessage: refusalMessage(cause, currentSessionLink(args.state, requestSessionId(args.req)), agentResultNote(args)) });
+                    refusalMessage: refusalMessage(cause, displayedTreeLink(currentSessionLink(args.state, requestSessionId(args.req))), agentResultNote(args)) });
     args.rec.forwardedBytes = 0;
     args.rec.approxInputTokens = 0;
     // Nothing went out uncompressed: Claude Code retries it (2026-10-28).

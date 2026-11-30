@@ -1,20 +1,13 @@
 /**
  * The session's newest MemTree link, cached on disk for Claude Code's status line.
  *
- * The end-of-turn link shows only when a turn ends after a new tree finished, so in long
- * sessions it rarely appears, and the newest-tree lookup behind it (memtree-newest.ts) can
- * take 7-22 s on the server. A status line must never wait on that: Claude Code runs it
- * after every message. So the proxy writes the link to one small file per session whenever
- * it learns a newer one (a compress answer's page, or the newest-tree lookup answering in
- * the background), and the status line reads that file (statusline.ts, or the shell
- * one-liner in the README).
- *
- * `<config dir>/statusline/<session id>.url`: the URL and a newline. Written then renamed,
- * so a reader never sees half a file; bounded to the newest MAX_FILES sessions. Every
- * failure is swallowed: the link is a convenience.
+ * The proxy publishes a small JSON record when it learns a page or its size. The renderer
+ * reads that record once. The adjacent .url remains a bare URL for custom status lines
+ * and older clients. Both files use write-then-rename and are pruned together.
  */
 import fs from "node:fs";
 import path from "node:path";
+import { sourceTokens } from "./tree-tokens.js";
 import { getConfigDir } from "./config.js";
 export const STATUS_LINK_DIR = "statusline";
 export const STATUS_LINK_SUFFIX = ".url";
@@ -25,6 +18,22 @@ const MAX_FILES = 200;
 const PRUNE_EVERY_WRITES = 20;
 export function statusLinkDir() {
     return path.join(getConfigDir(), STATUS_LINK_DIR);
+}
+/** The atomic display record. Older proxies wrote only the public .url file. */
+export function readStatusPage(sessionId, dir = statusLinkDir()) {
+    if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId))
+        return undefined;
+    try {
+        const page = JSON.parse(fs.readFileSync(path.join(dir, `${sessionId}.json`), "utf8"));
+        if (typeof page?.url === "string" && /^https?:\/\/\S+$/.test(page.url)) {
+            return { url: page.url, sourceTokens: sourceTokens(page.sourceTokens) };
+        }
+    }
+    catch {
+        // Fall back to the URL-only file, including when upgrading an existing session.
+    }
+    const url = readStatusLink(sessionId, dir);
+    return url === undefined ? undefined : { url };
 }
 /** The cached link for `sessionId`, or undefined. Never throws. */
 export function readStatusLink(sessionId, dir = statusLinkDir()) {
@@ -84,20 +93,22 @@ export class StatusLinkFiles {
         this.maxFiles = maxFiles;
     }
     /** Record `url` as the session's link; writes only when it changed. Never throws. */
-    write(sessionId, url) {
+    write(sessionId, url, tokens) {
         if (!sessionId || !SESSION_ID.test(sessionId) || !url || !/^https?:\/\/\S+$/.test(url))
             return;
         // Unchanged and still on disk as written (another ccc process may have pruned it, or
         // written an older link for the same resumed session).
-        if (this.written.get(sessionId) === url && readStatusLink(sessionId, this.dir) === url)
-            return;
+        const record = JSON.stringify({ url, sourceTokens: sourceTokens(tokens) });
+        const display = path.join(this.dir, `${sessionId}.json`);
         const file = path.join(this.dir, `${sessionId}${STATUS_LINK_SUFFIX}`);
         try {
+            if (this.written.get(sessionId) === record && readStatusLink(sessionId, this.dir) === url &&
+                fs.existsSync(display) && fs.readFileSync(display, "utf8") === record)
+                return;
             fs.mkdirSync(this.dir, { recursive: true });
-            const tmp = `${file}.${process.pid}.tmp`;
-            fs.writeFileSync(tmp, `${url}\n`, { mode: 0o600 });
-            fs.renameSync(tmp, file);
-            this.remember(sessionId, url);
+            writeAtomic(file, `${url}\n`);
+            writeAtomic(display, record);
+            this.remember(sessionId, record);
             if (++this.writes % PRUNE_EVERY_WRITES === 1)
                 this.prune();
         }
@@ -111,16 +122,18 @@ export class StatusLinkFiles {
             return;
         this.written.delete(sessionId);
         recordStatuslineRender(sessionId, undefined, this.dir);
-        try {
-            fs.unlinkSync(path.join(this.dir, `${sessionId}${STATUS_LINK_SUFFIX}`));
-        }
-        catch {
-            // Already gone.
+        for (const suffix of [".json", STATUS_LINK_SUFFIX]) {
+            try {
+                fs.unlinkSync(path.join(this.dir, `${sessionId}${suffix}`));
+            }
+            catch {
+                // Already gone.
+            }
         }
     }
-    remember(sessionId, url) {
+    remember(sessionId, record) {
         this.written.delete(sessionId);
-        this.written.set(sessionId, url);
+        this.written.set(sessionId, record);
         while (this.written.size > this.maxFiles)
             this.written.delete(this.written.keys().next().value);
     }
@@ -134,6 +147,11 @@ export class StatusLinkFiles {
             this.remove(name.slice(0, -STATUS_LINK_SUFFIX.length));
         }
     }
+}
+function writeAtomic(file, text) {
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, text, { mode: 0o600 });
+    fs.renameSync(tmp, file);
 }
 function mtime(file) {
     try {

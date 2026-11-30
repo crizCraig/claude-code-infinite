@@ -208,6 +208,7 @@ export interface CompressResult {
      * predate it. A new value means a new index finished and is now in use.
      */
     memtreeIndex?: string;
+    sourceTokens?: number;
     /**
      * Proposed server field: true when messages in this request are not yet in
      * the tree it answered from and an indexing job will cover them. Absent on

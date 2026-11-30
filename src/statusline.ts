@@ -23,7 +23,8 @@ import os from "node:os";
 import path from "node:path";
 import { getConfigDir } from "./config.js";
 import { terminalSupportsHyperlinks } from "./hooks.js";
-import { readStatusLink, recordStatuslineRender } from "./status-link.js";
+import { tokenLabel, countedLink } from "./tree-tokens.js";
+import { type StatusLink, readStatusPage, recordStatuslineRender } from "./status-link.js";
 
 /** What `install` puts in settings.json. */
 export const STATUSLINE_COMMAND = "ccc statusline";
@@ -90,8 +91,9 @@ async function statuslineOutput(input: string, paths: StatuslinePaths, env: Node
   if (env[WRAPPED_ENV]) return { text: "", sessionId };
   const wrapped = savedStatusLine(savedFile(paths));
   const base = wrapped ? await runWrapped(wrapped.command, input) : "";
-  const url = readStatusLink(sessionId, paths.links);
-  const segment = formatLink(url, env);
+  const page = readStatusPage(sessionId, paths.links);
+  const url = page?.url;
+  const segment = formatLink(page, env);
   return { sessionId, url, text: base && segment ? `${base}${STATUSLINE_SEPARATOR}${segment}` : base || segment };
 }
 
@@ -99,14 +101,18 @@ async function statuslineOutput(input: string, paths: StatuslinePaths, env: Node
 export function linkSegment(
   sessionId: unknown, env: NodeJS.ProcessEnv = process.env, dir?: string
 ): string {
-  return formatLink(readStatusLink(sessionId, dir), env);
+  return formatLink(readStatusPage(sessionId, dir), env);
 }
 
-function formatLink(url: string | undefined, env: NodeJS.ProcessEnv): string {
-  if (!url) return "";
+function formatLink(page: StatusLink | undefined, env: NodeJS.ProcessEnv): string {
+  if (!page) return "";
+  const { url, sourceTokens } = page;
   const mode = env.CCC_STATUSLINE_LINK;
   const osc8 = mode === "osc8" || (mode !== "url" && terminalSupportsHyperlinks(env, { isTTY: true }));
-  return osc8 ? `\x1b]8;;${url}\x1b\\${STATUSLINE_LABEL}\x1b]8;;\x1b\\` : url;
+  if (!osc8) return countedLink(url, sourceTokens);
+  const size = tokenLabel(sourceTokens);
+  const label = size ? `${STATUSLINE_LABEL} · ${size}` : STATUSLINE_LABEL;
+  return `\x1b]8;;${url}\x1b\\${label}\x1b]8;;\x1b\\`;
 }
 
 /**
