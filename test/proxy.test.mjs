@@ -11402,7 +11402,7 @@ test("the status line's link file follows the session's page, then its newest tr
     await postSessionMessages(proxy.port, followupTurn("turn two"));
     assert.equal(readStatusLink("session-1", dir), PAGE_URL_1, "the compress answer's page");
     assert.equal(linkSegment("session-1", { CCC_STATUSLINE_LINK: "url" }, dir),
-      `950k tokens · ${PAGE_URL_1}`);
+      `950k · ${PAGE_URL_1}`);
     release();
     for (let i = 0; i < 50 && readStatusLink("session-1", dir) !== NEWEST_URL; i++) {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -11494,17 +11494,17 @@ test("the same stable link tracks its newest tree's count using only existing lo
   });
   t.after(() => proxy.close());
   await lookup.settle("session-1");
-  assert.equal(render(), `950k tokens · ${stable}`);
+  assert.equal(render(), `950k · ${stable}`);
   tokens = 9200000;
   now += 60001;
   await lookup.settle("session-1");
-  assert.equal(render(), `9.2M tokens · ${stable}`);
+  assert.equal(render(), `9.2M · ${stable}`);
   const stop = await postHook(proxy, stopHook("prompt"));
-  assert.ok(stripAnsi(stop.body.systemMessage).includes(`9.2M tokens · ${NEWEST_URL}`));
+  assert.ok(stripAnsi(stop.body.systemMessage).includes(`9.2M · ${NEWEST_URL}`));
   const start = await postHook(proxy, { hook_event_name: "SessionStart", source: "resume" });
-  assert.ok(stripAnsi(start.body.systemMessage).includes(`9.2M tokens · ${NEWEST_URL}`));
+  assert.ok(stripAnsi(start.body.systemMessage).includes(`9.2M · ${NEWEST_URL}`));
   const view = await postHook(proxy, { hook_event_name: "UserPromptSubmit", prompt: "/memtree-view" });
-  assert.ok(stripAnsi(view.body.reason).includes(`9.2M tokens · ${NEWEST_URL}`));
+  assert.ok(stripAnsi(view.body.reason).includes(`9.2M · ${NEWEST_URL}`));
   assert.deepEqual(opened, [NEWEST_URL]);
   assert.equal(asked.length, 2);
   tokens = undefined;

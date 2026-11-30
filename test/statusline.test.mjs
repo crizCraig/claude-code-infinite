@@ -70,7 +70,7 @@ test("the status line reads old URL files, formats known sizes and rejects inval
   assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), URL1);
   const files = new StatusLinkFiles(dir);
   files.write(SESSION, URL1, 9200000);
-  assert.equal(linkSegment(SESSION, ITERM, dir), `\x1b]8;;${URL1}\x1b\\🌿 tree · 9.2M tokens\x1b]8;;\x1b\\`);
+  assert.equal(linkSegment(SESSION, ITERM, dir), `\x1b]8;;${URL1}\x1b\\🌿 tree · 9.2M\x1b]8;;\x1b\\`);
   assert.equal(fs.readFileSync(path.join(dir, `${SESSION}.url`), "utf8"), URL1 + "\n");
   files.write(SESSION, URL1, -1);
   assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), URL1);

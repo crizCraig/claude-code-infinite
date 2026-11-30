@@ -6,7 +6,8 @@ export function tokenLabel(value) {
     const tokens = sourceTokens(value);
     if (tokens === undefined)
         return undefined;
-    return `${compactCount(tokens)} ${tokens === 1 ? "token" : "tokens"}`;
+    // Just the number (Craig, 2026-11-30): "9.2M", not "9.2M tokens".
+    return compactCount(tokens);
 }
 // The status-line CLI starts fresh every render. Arithmetic avoids cold-starting ICU.
 function compactCount(tokens) {
