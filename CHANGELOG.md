@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.40](https://github.com/crizCraig/claude-code-infinite/compare/v1.0.39...v1.0.40) (2026-12-01)
+
+
+### Features
+
+* MemTree links show the tree's size next to them, e.g. `🌿 tree · 9.2M` in the status line and `9.2M · <link>` on the per-reply, session-start and `/memtree-view` links. The size comes with its link from the same server response; links and their timing are otherwise unchanged. Needs a MemTree server that sends sizes; older servers show the link alone. ([#99](https://github.com/crizCraig/claude-code-infinite/pull/99))
+
 ## [1.0.39](https://github.com/crizCraig/claude-code-infinite/compare/v1.0.38...v1.0.39) (2026-11-26)
 
 
