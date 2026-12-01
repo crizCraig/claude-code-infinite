@@ -632,7 +632,6 @@ async function main() {
     });
     const nativeOneMillionContext = claudeNativeOneMillionContextEnabled(process.env);
     const memtreeLinkPlacement = memtreeLinkPlacementFromEnv(process.env.CCC_MEMTREE_LINK);
-    const statusLinks = new StatusLinkFiles();
     const memtreeLinkStore = new MemtreeLinkStore();
     const transcriptUsage = new ClaudeTranscriptUsage();
     // Opt-in HTTPS-proxy mode (Remote Control): skipped, with one line, where it can't work.
@@ -688,7 +687,7 @@ async function main() {
         // The link shown to the user follows the session's newest tree on the server.
         newestTrees: new NewestTreeLookup((path, signal) => memtree.fetchMemTree(path, "application/json", signal)),
         // The link Claude Code's status line shows (`ccc statusline`), refreshed as trees finish.
-        statusLinks,
+        statusLinks: new StatusLinkFiles(),
         // Per-request refreshes (a sessions lookup a minute) only for status lines that show it.
         statusLinkRefresh: process.env.CCC_STATUSLINE_REFRESH === "1" || statusLineWantsLink(),
         // Stop omits the routine link only when `ccc statusline` rendered it in this interactive run.
@@ -809,8 +808,7 @@ async function main() {
     const claudeStartedAt = Date.now();
     proxyModeChild = httpsProxyChild(httpsProxy, proxy.port, isDebugMode);
     const child = spawnClaude(claude.command, childArgs, {
-        env: withClaudeOnPath({ ...claudeChildEnv(process.env, `http://127.0.0.1:${proxy.port}`, proxyModeChild),
-            CCC_STATUSLINE_RUN_ID: statusLinks.runId }, claude),
+        env: withClaudeOnPath(claudeChildEnv(process.env, `http://127.0.0.1:${proxy.port}`, proxyModeChild), claude),
         stdio: "inherit",
     });
     // Its memtree MCP server asks the proxy which session this process is on.
@@ -928,11 +926,9 @@ async function main() {
             diagnostics.record("claude_exit", claudeExitFields(code, signal, claudeStartedAt));
         }
         // Under Claude Code's own "claude --resume <id>", which would skip MemTree.
-        const sessionId = proxy.mainSessionId();
         const hint = exitResumeHint({
             interactive: interactiveUi,
-            sessionId,
-            page: memtreeLinkPlacement === "off" ? undefined : statusLinks.published(sessionId),
+            sessionId: proxy.mainSessionId(),
             mode,
             color: terminalSupportsColor(),
         });

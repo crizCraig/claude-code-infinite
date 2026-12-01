@@ -19,6 +19,7 @@
  */
 import type { ClaudeCodeRequestInfo, NotConversationKind, TranscriptShape } from "./cc-request.js";
 import type { ClaudeAuthType, UpstreamErrorCode } from "./claude-auth.js";
+import type { TreeLink } from "./tree-tokens.js";
 import type { RateLimitInfo } from "./rate-limit.js";
 import type { ThreadRefusedRecord } from "./thread-backstop.js";
 /** Rough bytes→tokens estimate (bytes/4). Label the result approximate. */
@@ -592,6 +593,7 @@ export interface MemtreeRecord {
     memoryChars?: number;
     /** The per-request MemTree page the server stamped on the response, if any. */
     memtreeUrl?: string;
+    memtreePage?: TreeLink;
     /** The completed index the turn was compressed against, if the server said. */
     memtreeIndex?: string;
     /** The server's model budget (`model_budget_tokens`), when it reported one. */

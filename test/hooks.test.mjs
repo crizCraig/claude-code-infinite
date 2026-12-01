@@ -42,18 +42,18 @@ const claimed = (q, input) => unlink(q.claim(input));
 
 test("trailer delivery is isolated by session, including identical link keys", () => {
   const queue = new NoticeDeliveryQueue(undefined, undefined, false);
-  queue.setTrailer((id) => ({ key: "same-key", link: `https://x/${id}` }), "message");
+  queue.setTrailer((id) => ({ key: "same-key", url: `https://x/${id}` }), "message");
   queue.claim(display({ final: true, session_id: "A" }));
   assert.match(queue.claim(stop({ session_id: "B" })).systemMessage, /https:\/\/x\/B/);
   assert.equal(queue.claim(stop({ session_id: "A" })), null);
-  queue.setTrailer((id) => ({ key: "same-key", link: `https://x/${id}` }), "turn");
+  queue.setTrailer((id) => ({ key: "same-key", url: `https://x/${id}` }), "turn");
   assert.match(queue.claim(stop({ session_id: "C" })).systemMessage, /https:\/\/x\/C/);
 });
 
 test("turn Stop fallback includes the success link exactly once in both color modes", () => {
   for (const color of [true, false]) {
     const queue = new NoticeDeliveryQueue(undefined, undefined, color);
-    const resolve = () => ({ key: "k", link: "https://x/page" });
+    const resolve = () => ({ key: "k", url: "https://x/page" });
     queue.setLink(resolve);
     queue.setTrailer(resolve, "turn");
     queue.queuePrefix("optimized");
@@ -110,7 +110,7 @@ test("MessageDisplay appends warnings only on final; Stop is no-duplicate fallba
 
 test("a pending link rides the success line once per key, in display or Stop, never alone", () => {
   const queue = new NoticeDeliveryQueue(undefined, undefined, true);
-  let link = { key: "index-a", link: "https://app.polychat.co/m/aaaaaaaaaaaa" };
+  let link = { key: "index-a", url: "https://app.polychat.co/m/aaaaaaaaaaaa" };
   queue.setLink((sessionId) => (sessionId === "session-1" ? link : undefined));
   assert.equal(queue.linkPending("session-1"), true);
   assert.equal(queue.linkPending("session-2"), false);
@@ -132,7 +132,7 @@ test("a pending link rides the success line once per key, in display or Stop, ne
   });
   assert.equal(queue.linkPending("session-1"), false);
   // Every success line carries the current page below it, same index or not.
-  link = { key: "index-a", link: "https://app.polychat.co/m/aaaaaaaaaaab" };
+  link = { key: "index-a", url: "https://app.polychat.co/m/aaaaaaaaaaab" };
   queue.queuePrefix("✓ MemTree · conversation optimized");
   assert.deepEqual(queue.claim(stop()), {
     systemMessage:
@@ -141,7 +141,7 @@ test("a pending link rides the success line once per key, in display or Stop, ne
   });
 
   // A new index: Stop fallback carries its page on the success line, once.
-  link = { key: "index-b", link: "https://app.polychat.co/m/bbbbbbbbbbbb" };
+  link = { key: "index-b", url: "https://app.polychat.co/m/bbbbbbbbbbbb" };
   queue.queuePrefix("✓ MemTree · conversation optimized");
   assert.deepEqual(queue.claim(stop()), {
     systemMessage:
@@ -151,7 +151,7 @@ test("a pending link rides the success line once per key, in display or Stop, ne
   assert.equal(queue.claim(stop()), null);
 
   // Another session's display, subagents, and a throwing resolver: plain line.
-  link = { key: "index-c", link: "https://app.polychat.co/m/cccccccccccc" };
+  link = { key: "index-c", url: "https://app.polychat.co/m/cccccccccccc" };
   queue.queuePrefix("✓ ok");
   assert.equal(
     queue.claim(display({ session_id: "session-2" })).hookSpecificOutput.displayContent,
@@ -169,7 +169,7 @@ test("a pending link rides the success line once per key, in display or Stop, ne
 
 test("trailer follows every finished message, is green once per key, falls back to Stop", () => {
   const queue = new NoticeDeliveryQueue(undefined, undefined, true);
-  let link = { key: "index-a", link: "https://app.polychat.co/m/aaaaaaaaaaaa" };
+  let link = { key: "index-a", url: "https://app.polychat.co/m/aaaaaaaaaaaa" };
   queue.setTrailer((sessionId) => (sessionId === "session-1" ? link : undefined));
 
   // Mid-message flushes carry nothing; the finished message gets the trailer,
@@ -193,7 +193,7 @@ test("trailer follows every finished message, is green once per key, falls back 
   assert.equal(queue.claim(stop()), null);
 
   // A turn that renders no message: Stop carries the trailer, once.
-  link = { key: "index-b", link: "https://app.polychat.co/m/bbbbbbbbbbbb" };
+  link = { key: "index-b", url: "https://app.polychat.co/m/bbbbbbbbbbbb" };
   assert.deepEqual(queue.claim(stop()), {
     systemMessage: "\x1b[32m• MemTree\x1b[39m · \x1b[2mthis session's memory map\x1b[22m\n  https://app.polychat.co/m/bbbbbbbbbbbb ↗",
   });
@@ -226,7 +226,7 @@ test("trailer follows every finished message, is green once per key, falls back 
 
 test("trailer note follows the bare link, dim", () => {
   const queue = new NoticeDeliveryQueue(undefined, undefined, true);
-  let link = { key: "k1", link: "https://x/m/1", note: "/memtree-compact to compact session" };
+  let link = { key: "k1", url: "https://x/m/1", note: "/memtree-compact to compact session" };
   queue.setTrailer(() => link, "message");
   assert.equal(
     queue.claim(display({ final: true, delta: "a" })).hookSpecificOutput.displayContent,
@@ -236,7 +236,7 @@ test("trailer note follows the bare link, dim", () => {
     queue.claim(display({ final: true, delta: "b" })).hookSpecificOutput.displayContent,
     "b\n\n\x1b[2m• MemTree\x1b[22m · \x1b[2m/memtree-compact to compact session\x1b[22m\n  https://x/m/1 ↗"
   );
-  link = { key: "k1", link: "https://x/m/2" };
+  link = { key: "k1", url: "https://x/m/2" };
   assert.equal(
     queue.claim(display({ final: true, delta: "c" })).hookSpecificOutput.displayContent,
     "c\n\n\x1b[2m• MemTree\x1b[22m\n  https://x/m/2 ↗",
@@ -246,7 +246,7 @@ test("trailer note follows the bare link, dim", () => {
 
 test("trailer placement 'stop' shows it once per turn on Stop only", () => {
   const queue = new NoticeDeliveryQueue(undefined, undefined, false);
-  queue.setTrailer(() => ({ key: "k", link: "https://x/m/1" }), "stop");
+  queue.setTrailer(() => ({ key: "k", url: "https://x/m/1" }), "stop");
   assert.equal(queue.claim(display({ final: true })), null);
   assert.deepEqual(queue.claim(stop()), {
     systemMessage: "• MemTree · this session's memory map\n  https://x/m/1 ↗",
@@ -257,7 +257,7 @@ test("trailer placement 'stop' shows it once per turn on Stop only", () => {
 });
 
 test("a status line link suppresses only the routine Stop trailer in every placement", () => {
-  const link = { key: "k", link: "https://x/m/1" };
+  const link = { key: "k", url: "https://x/m/1" };
   for (const placement of ["message", "stop", "turn"]) {
     const queue = new NoticeDeliveryQueue(undefined, undefined, false);
     queue.setTrailer(() => link, placement);
@@ -514,14 +514,14 @@ test("Stop-only compatibility plugin keeps arming/lifecycle hooks", async () => 
 
 test("a finder key replacing a source hash must not repeat the same success URL at Stop", () => {
   const queue = new NoticeDeliveryQueue(undefined, undefined, false);
-  let link = { key: "source-hash", link: "https://x/page" };
+  let link = { key: "source-hash", url: "https://x/page" };
   queue.setLink(() => link);
   queue.setTrailer(() => link, "turn");
   queue.queuePrefix("optimized");
   assert.match(queue.claim(display()).hookSpecificOutput.displayContent, /https:\/\/x\/page ↗\n\nanswer/);
   link = { ...link, key: "request-v3-own" };
   assert.equal(queue.claim(stop()), null);
-  link = { key: "different-tree", link: "https://x/new-page" };
+  link = { key: "different-tree", url: "https://x/new-page" };
   assert.match(queue.claim(stop()).systemMessage, /new-page/);
 });
 
@@ -553,12 +553,12 @@ test("hyperlinks require a known supporting terminal and a TTY, independently of
 
 test("a pinned spelling of the same MemTree page does not repeat at Stop", () => {
   const queue = new NoticeDeliveryQueue(undefined, undefined, false);
-  let link = {key:'source-hash', link:'https://app.polychat.co/m/229f05e7d2e5'};
+  let link = {key:'source-hash', url:'https://app.polychat.co/m/229f05e7d2e5'};
   queue.setLink(() => link);
   queue.setTrailer(() => link, 'turn');
   queue.queuePrefix('optimized');
   queue.claim(display());
-  link = {key:'request-v3-own',link:'https://app.polychat.co/usage/memtree/229f05e7-d2e5-4494-a631-25dd42d5759e-v3-own'};
+  link = {key:'request-v3-own',url:'https://app.polychat.co/usage/memtree/229f05e7-d2e5-4494-a631-25dd42d5759e-v3-own'};
   assert.equal(queue.claim(stop()), null);
   // It may still be announced on a later turn; only this turn's duplicate is suppressed.
   assert.match(queue.claim(stop()).systemMessage, /v3-own/);
@@ -586,22 +586,24 @@ for (const color of [false, true]) {
     const url = "https://app.polychat.co/m/QcKOo5mtvgAp-s";
     const rendered = [];
     const queue = new NoticeDeliveryQueue(undefined, undefined, color);
-    let link = { key: "a", link: url, note: "/memtree-compact to compact session" };
+    let link = { key: "a", url, size: 950000, note: "/memtree-compact to compact session" };
     queue.setLink(() => link);
     queue.setTrailer(() => link, "message");
     // Success line (display, then Stop), newest-tree trailer under a message, Stop trailer.
     queue.queuePrefix("✓ MemTree · conversation optimized");
     rendered.push(queue.claim(display({ delta: "" })).hookSpecificOutput.displayContent);
-    link = { key: "b", link: "https://app.polychat.co/m/3nekuyfuvKX8" };
+    assert.ok(rendered.at(-1).includes(`950k · ${url}`));
+    link = { key: "b", url: "https://app.polychat.co/m/3nekuyfuvKX8" };
     queue.queuePrefix("✓ MemTree · conversation optimized");
     rendered.push(queue.claim(stop()).systemMessage);
-    link = { key: "c", link: url };
+    assert.doesNotMatch(rendered.at(-1), /950k/);
+    link = { key: "c", url };
     rendered.push(queue.claim(display({ final: true, delta: "" })).hookSpecificOutput.displayContent);
-    link = { key: "d", link: "https://app.polychat.co/m/3nekuyfuvKX8" };
+    link = { key: "d", url: "https://app.polychat.co/m/3nekuyfuvKX8" };
     queue.setTrailer(() => link, "stop");
     rendered.push(queue.claim(stop()).systemMessage);
-    rendered.push(queue.resumeLine({ key: "e", link: url }, "session-1"));
-    rendered.push(recapLinkText(url, 0), compressedNoticeText(url), memtreeTrailerText(url));
+    rendered.push(queue.resumeLine({ key: "e", url }, "session-1"));
+    rendered.push(recapLinkText({ url }, 0), compressedNoticeText({ url }), memtreeTrailerText({ url }));
     rendered.push(linkLines("• MemTree", `\x1b]8;;${url}\x1b\\${url}\x1b]8;;\x1b\\`));
     for (const text of rendered) {
       assert.ok(text.includes("https://"), text);
@@ -634,7 +636,7 @@ for (const color of [true, false]) {
     const queue = new NoticeDeliveryQueue(undefined, undefined, color);
     const intro = introDouble(false);
     queue.setFirstTreeIntro(intro);
-    let link = { key: "tree-1", link: "https://x/m/1", note: "/memtree-compact to compact session" };
+    let link = { key: "tree-1", url: "https://x/m/1", note: "/memtree-compact to compact session" };
     queue.setTrailer(() => link, "turn");
 
     assert.deepEqual(queue.claim(stop()), { systemMessage: firstTree("https://x/m/1") });
@@ -642,13 +644,13 @@ for (const color of [true, false]) {
     // Unchanged tree: nothing on later turns.
     assert.equal(queue.claim(stop()), null);
     // A newer tree: the routine link, labelled, with its note.
-    link = { key: "tree-2", link: "https://x/m/2", note: "/memtree-compact to compact session" };
+    link = { key: "tree-2", url: "https://x/m/2", note: "/memtree-compact to compact session" };
     assert.equal(
       queue.claim(stop()).systemMessage,
       `${green("• MemTree")} · ${dim("this session's memory map")} · ` +
         `${dim("/memtree-compact to compact session")}\n  https://x/m/2 ↗`
     );
-    link = { key: "tree-3", link: "https://x/m/3" };
+    link = { key: "tree-3", url: "https://x/m/3" };
     assert.equal(queue.claim(stop()).systemMessage, routine("https://x/m/3"));
     assert.deepEqual(intro.shown, ["session-1"], "the intro is once per session");
 
@@ -660,7 +662,7 @@ for (const color of [true, false]) {
     const queue = new NoticeDeliveryQueue(undefined, undefined, color);
     const intro = introDouble(true);
     queue.setFirstTreeIntro(intro);
-    queue.setTrailer(() => ({ key: "tree-1", link: "https://x/m/1" }), "turn");
+    queue.setTrailer(() => ({ key: "tree-1", url: "https://x/m/1" }), "turn");
     const hint = dim("Open it, or paste the link to any agent to give it this session's context");
     const output = queue.claim(stop()).systemMessage;
     assert.equal(output, `${firstTree("https://x/m/1")}\n  ${hint}`);
@@ -675,7 +677,7 @@ for (const color of [true, false]) {
       const queue = new NoticeDeliveryQueue(undefined, undefined, color);
       const intro = introDouble(true);
       queue.setFirstTreeIntro(intro);
-      const resolve = () => ({ key: "tree-1", link: "https://x/m/1" });
+      const resolve = () => ({ key: "tree-1", url: "https://x/m/1" });
       queue.setLink(resolve);
       if (placement === "turn") queue.setTrailer(resolve, placement);
       queue.queuePrefix("✓ MemTree · conversation optimized");
@@ -701,12 +703,12 @@ for (const color of [true, false]) {
     const queue = new NoticeDeliveryQueue(undefined, undefined, color);
     const intro = introDouble(true);
     queue.setFirstTreeIntro(intro);
-    const resumed = queue.resumeLine({ key: "tree-1", link: "https://x/m/1" }, "session-1");
+    const resumed = queue.resumeLine({ key: "tree-1", url: "https://x/m/1" }, "session-1");
     assert.equal(resumed, routine("https://x/m/1"));
-    let link = { key: "tree-1", link: "https://x/m/1" };
+    let link = { key: "tree-1", url: "https://x/m/1" };
     queue.setTrailer(() => link, "turn");
     assert.equal(queue.claim(stop()), null);
-    link = { key: "tree-2", link: "https://x/m/2" };
+    link = { key: "tree-2", url: "https://x/m/2" };
     assert.equal(queue.claim(stop()).systemMessage, routine("https://x/m/2"));
     assert.deepEqual(intro.shown, []);
     assert.equal(intro.asked, 0);
@@ -715,7 +717,7 @@ for (const color of [true, false]) {
   test(`the first-tree notice also rides a finished message, never stderr (${mode})`, () => {
     const queue = new NoticeDeliveryQueue(undefined, undefined, color);
     queue.setFirstTreeIntro(introDouble(false));
-    queue.setTrailer(() => ({ key: "tree-1", link: "https://x/m/1" }), "message");
+    queue.setTrailer(() => ({ key: "tree-1", url: "https://x/m/1" }), "message");
     assert.equal(
       queue.claim(display({ final: true, delta: "done" })).hookSpecificOutput.displayContent,
       `done\n\n${firstTree("https://x/m/1")}`
@@ -734,7 +736,7 @@ test("a throwing first-tree intro still shows the notice, without the first-ever
     isFirstEver() { throw new Error("boom"); },
     markShown() { throw new Error("boom"); },
   });
-  queue.setTrailer(() => ({ key: "tree-1", link: "https://x/m/1" }), "turn");
+  queue.setTrailer(() => ({ key: "tree-1", url: "https://x/m/1" }), "turn");
   assert.equal(
     queue.claim(stop()).systemMessage,
     "🌿 First MemTree ready · a searchable map of this session so far\n  https://x/m/1 ↗"
@@ -747,7 +749,7 @@ test("a first-ever MemTree page notice never links the report page", () => {
   for (const link of ["https://memtree.dev/m/abc123-s", "https://x/usage/memtree/0b7c-v1-own"]) {
     const queue = new NoticeDeliveryQueue(undefined, undefined, false);
     queue.setFirstTreeIntro({ isFirstEver: () => true, markShown() {} });
-    queue.setTrailer(() => ({ key: "tree-1", link }), "turn");
+    queue.setTrailer(() => ({ key: "tree-1", url: link }), "turn");
     const output = queue.claim(stop()).systemMessage;
     assert.ok(output.includes(link), output);
     assert.ok(!output.includes("/report") && !output.includes("What your agent did"), output);
@@ -756,6 +758,6 @@ test("a first-ever MemTree page notice never links the report page", () => {
 
 test("without an intro installed the first link is the routine one", () => {
   const queue = new NoticeDeliveryQueue(undefined, undefined, false);
-  queue.setTrailer(() => ({ key: "tree-1", link: "https://x/m/1" }), "turn");
+  queue.setTrailer(() => ({ key: "tree-1", url: "https://x/m/1" }), "turn");
   assert.equal(queue.claim(stop()).systemMessage, "• MemTree · this session's memory map\n  https://x/m/1 ↗");
 });

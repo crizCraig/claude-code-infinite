@@ -23,7 +23,7 @@
  * Every failure reads as "unknown" and callers fall back to the source page.
  */
 
-import { sourceTokens } from "./tree-tokens.js";
+import { treeLink, type TreeLink } from "./tree-tokens.js";
 
 /** Seconds-scale freshness: trees complete every few turns, a link may lag one. */
 export const NEWEST_TREE_TTL_MS = 60_000;
@@ -47,9 +47,7 @@ const MAX_PENDING = 8;
 const MAX_PAGES = 32;
 export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
-export interface NewestTree {
-  /** The server-selected page, including its pinned namespace and source. */
-  url: string;
+export interface NewestTree extends TreeLink {
   /** What makes the link news: the pinned tree ref. */
   key: string;
   /**
@@ -57,25 +55,7 @@ export interface NewestTree {
    * the owner to the session's newest page, so a link shown for long (the status line)
    * never goes stale. Older servers name none.
    */
-  sessionUrl?: string;
-}
-
-/** Page lookups can also report a refusal in an error body. */
-export function treeLookupRefused(response: { status: number; body: Buffer }): boolean {
-  if ([401, 403, 404].includes(response.status)) return true;
-  const text = response.body.toString("utf8").trim();
-  if (!refusedDetail(text)) return false;
-  if (!text.startsWith("{")) return true;
-  try {
-    const body = JSON.parse(text);
-    return refusedDetail(body?.detail) || refusedDetail(body?.error) || refusedDetail(body?.message);
-  } catch {
-    return false;
-  }
-}
-
-function refusedDetail(text: unknown): boolean {
-  return typeof text === "string" && /\b(?:(?:can['’]t|cannot) read this page|usage request not found)\b/i.test(text.trim());
+  sessionLink?: TreeLink;
 }
 
 /** GET a polychat path with the user's key (MemtreeClient.fetchMemTree). */
@@ -100,10 +80,6 @@ interface Entry {
   answered: boolean;
 }
 
-/** A fresh tree can report an unknown size (null). A retained URL carries no observation. */
-type LookupResult = Entry & { tokens?: number | null };
-type TreeListener = (sessionId: string, tree: NewestTree, tokens?: number | null) => void;
-
 export class NewestTreeLookup {
   private readonly entries = new Map<string, Entry>();
   private readonly inFlight = new Map<string, {
@@ -113,11 +89,11 @@ export class NewestTreeLookup {
   // allow timed-out requests to accumulate behind new lookups.
   private activeFetches = 0;
   private unsupportedUntil = 0;
-  private readonly listeners: TreeListener[] = [];
+  private readonly listeners: ((sessionId: string, tree: NewestTree) => void)[] = [];
   /** Session → its stable link (`links.url`), tree or not; it never changes. Bounded. */
-  private readonly sessionUrls = new Map<string, string>();
-  private readonly sessionLinkListeners: ((sessionId: string, url: string) => void)[] = [];
-  private readonly noTreeListeners: ((sessionId: string, clearSizeOnly: boolean) => void)[] = [];
+  private readonly sessionLinks = new Map<string, TreeLink>();
+  private readonly sessionLinkListeners: ((sessionId: string, link: TreeLink) => void)[] = [];
+  private readonly noTreeListeners: ((sessionId: string) => void)[] = [];
 
   constructor(
     private readonly fetchPath: NewestTreeFetch,
@@ -127,29 +103,29 @@ export class NewestTreeLookup {
   ) {}
 
   /** Call `listener` whenever a lookup answers with a session's tree (the status line). */
-  onTree(listener: TreeListener): void {
+  onTree(listener: (sessionId: string, tree: NewestTree) => void): void {
     this.listeners.push(listener);
   }
 
   /** Call `listener` when a lookup first names a session's stable link (the status line). */
-  onSessionLink(listener: (sessionId: string, url: string) => void): void {
+  onSessionLink(listener: (sessionId: string, link: TreeLink) => void): void {
     this.sessionLinkListeners.push(listener);
   }
 
   /** The session's stable link, once any lookup named it (even before its first tree). */
-  sessionUrl(sessionId: string | undefined): string | undefined {
-    return sessionId === undefined ? undefined : this.sessionUrls.get(sessionId);
+  sessionLink(sessionId: string | undefined): TreeLink | undefined {
+    return sessionId === undefined ? undefined : this.sessionLinks.get(sessionId);
   }
 
-  /** Clear the size on absence or refusal. Only an accepted absence changes the URL fallback. */
-  onNoTree(listener: (sessionId: string, clearSizeOnly: boolean) => void): void {
+  /** Call `listener` when the server answers that a session has no tree yet. */
+  onNoTree(listener: (sessionId: string) => void): void {
     this.noTreeListeners.push(listener);
   }
 
-  private notifyAnswered(sessionId: string, clearSizeOnly = false): void {
+  private notifyAnswered(sessionId: string): void {
     for (const listener of this.noTreeListeners) {
       try {
-        listener(sessionId, clearSizeOnly);
+        listener(sessionId);
       } catch {
         // A listener's failure never fails the lookup.
       }
@@ -159,11 +135,6 @@ export class NewestTreeLookup {
   /** Whether the server has answered for this session (a tree or its absence). */
   answered(sessionId: string): boolean {
     return this.entries.get(sessionId)?.answered === true;
-  }
-
-  /** Read the pinned tree behind a stable link without triggering another lookup. */
-  cached(sessionId: string): NewestTree | undefined {
-    return this.entries.get(sessionId)?.tree;
   }
 
   /** The cached answer, refreshing in the background when stale. Never waits. */
@@ -234,7 +205,6 @@ export class NewestTreeLookup {
       this.inFlight.delete(sessionId);
       // Coalesce all invalidations during this lookup into one replacement.
       if (flight.dirty) {
-        if (entry?.answered && !entry.tree) this.notifyAnswered(sessionId, true);
         this.peek(sessionId);
         return undefined;
       }
@@ -269,7 +239,7 @@ export class NewestTreeLookup {
   }
 
   /** All pages share one deadline; failures retain the last known answer. */
-  private async ask(sessionId: string, signal: AbortSignal): Promise<LookupResult | undefined> {
+  private async ask(sessionId: string, signal: AbortSignal): Promise<Entry | undefined> {
     const known = this.entries.get(sessionId);
     const entry = (): Entry => ({
       tree: known?.tree, fetchedAt: this.now(), answered: known?.tree !== undefined,
@@ -280,7 +250,6 @@ export class NewestTreeLookup {
     try {
       for (let page = 0; page < MAX_PAGES; page++) {
         const res = await this.fetch(`/v1/memtree/sessions?${query}`, signal);
-        if (treeLookupRefused(res)) this.notifyAnswered(sessionId, true);
         if (res.status === 404 || res.status === 405) {
           this.unsupportedUntil = this.now() + NEWEST_TREE_UNSUPPORTED_MS;
           return undefined;
@@ -290,13 +259,13 @@ export class NewestTreeLookup {
         if (!Array.isArray(body?.sessions)) return entry();
         const exact = body.sessions.find(
           (s: { session_id?: unknown } | null) => s?.session_id === sessionId
-        ) as { latest_tree?: { source_tokens?: unknown } | null } | undefined;
+        ) as { latest_tree?: unknown } | undefined;
         if (exact) {
-          this.rememberSessionUrl(sessionId, sessionUrlFrom(exact));
+          this.rememberSessionLink(sessionId, sessionLinkFrom(exact));
           if (exact.latest_tree === null || exact.latest_tree === undefined) return answer();
           const tree = newestTreeFrom(body, sessionId);
           // An unusable tree is not "none": keep what was known, like a failure.
-          return tree ? { ...answer(tree), tokens: sourceTokens(exact.latest_tree.source_tokens) ?? null } : entry();
+          return tree ? answer(tree) : entry();
         }
         const cursor = body.next_cursor;
         if (cursor === null || cursor === undefined || cursor === "") return answer();
@@ -310,23 +279,23 @@ export class NewestTreeLookup {
     return entry();
   }
 
-  private rememberSessionUrl(sessionId: string, url: string | undefined): void {
-    if (url === undefined || this.sessionUrls.get(sessionId) === url) return;
-    this.sessionUrls.delete(sessionId);
-    this.sessionUrls.set(sessionId, url);
-    while (this.sessionUrls.size > MAX_SESSIONS) {
-      this.sessionUrls.delete(this.sessionUrls.keys().next().value!);
+  private rememberSessionLink(sessionId: string, link: TreeLink | undefined): void {
+    if (!link || this.sessionLinks.get(sessionId)?.url === link.url) return;
+    this.sessionLinks.delete(sessionId);
+    this.sessionLinks.set(sessionId, link);
+    while (this.sessionLinks.size > MAX_SESSIONS) {
+      this.sessionLinks.delete(this.sessionLinks.keys().next().value!);
     }
     for (const listener of this.sessionLinkListeners) {
       try {
-        listener(sessionId, url);
+        listener(sessionId, link);
       } catch {
         // A listener's failure never fails the lookup.
       }
     }
   }
 
-  private remember(sessionId: string, { tokens, ...entry }: LookupResult): void {
+  private remember(sessionId: string, entry: Entry): void {
     this.entries.delete(sessionId);
     this.entries.set(sessionId, entry);
     while (this.entries.size > MAX_SESSIONS) {
@@ -338,7 +307,7 @@ export class NewestTreeLookup {
     }
     for (const listener of this.listeners) {
       try {
-        listener(sessionId, entry.tree, tokens);
+        listener(sessionId, entry.tree);
       } catch {
         // A listener's failure never fails the lookup.
       }
@@ -358,28 +327,32 @@ export function newestTreeFrom(body: unknown, sessionId: string): NewestTree | u
     (s) => s && typeof s === "object" && (s as { session_id?: unknown }).session_id === sessionId
   ) as { latest_tree?: unknown } | undefined;
   const tree = item?.latest_tree as
-    | { request_id?: unknown; ref?: unknown; links?: { url?: unknown } }
+    | { request_id?: unknown; ref?: unknown; source_tokens?: unknown; links?: { url?: unknown } }
     | null
     | undefined;
-  if (!tree || typeof tree.request_id !== "string" || typeof tree.links?.url !== "string") {
-    return undefined;
-  }
-  const url = validatedTreeUrl(tree.links.url);
-  if (!url) return undefined;
+  if (!tree || typeof tree.request_id !== "string") return undefined;
+  const page = latestTreeLink(tree);
+  if (!page) return undefined;
   const key = typeof tree.ref === "string" && tree.ref ? tree.ref : tree.request_id;
-  const sessionUrl = sessionUrlFrom(item);
-  return sessionUrl ? { url, key, sessionUrl } : { url, key };
+  const sessionLink = sessionLinkFrom(item);
+  return { ...page, key, ...(sessionLink && { sessionLink }) };
+}
+
+/** Only latest_tree.links.url is paired with latest_tree.source_tokens. */
+export function latestTreeLink(tree: { links?: { url?: unknown }; source_tokens?: unknown }): TreeLink | undefined {
+  const url = typeof tree.links?.url === "string" && validatedTreeUrl(tree.links.url);
+  return url ? treeLink({ url, size: tree.source_tokens }) : undefined;
 }
 
 /** A sessions item's stable link (`links.url`, polychat's /m/sessions/<id>), validated. */
-export function sessionUrlFrom(item: unknown): string | undefined {
+export function sessionLinkFrom(item: unknown): TreeLink | undefined {
   const { links, session_id: sessionId } =
     (item ?? {}) as { links?: { url?: unknown }; session_id?: unknown };
   const url = typeof links?.url === "string" ? validatedTreeUrl(links.url) : undefined;
   // Only this session's own stable link (review r9): never another page.
   const own = typeof sessionId === "string" &&
     url?.split(/[?#]/)[0].endsWith(`/m/sessions/${encodeURIComponent(sessionId)}`);
-  return own ? url : undefined;
+  return own && url ? { url } : undefined;
 }
 
 /** Preserve the server-selected reference; shortening it can select another tree. */

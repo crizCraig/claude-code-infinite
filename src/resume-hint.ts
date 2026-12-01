@@ -4,9 +4,6 @@
  * `claude` would skip MemTree, so name the ccc form too.
  */
 
-import type { StatusLink } from "./status-link.js";
-import { countedLink } from "./tree-tokens.js";
-
 /** Claude Code session ids are UUIDs; anything else is not safe to print. */
 const RESUMABLE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
@@ -23,7 +20,6 @@ export interface ResumeHintOptions {
 }
 
 export interface ExitResumeHintOptions {
-  page?: StatusLink;
   /** Interactive UI only: `-p`/non-TTY output must stay byte-for-byte vanilla. */
   interactive: boolean;
   sessionId: string | undefined;
@@ -34,13 +30,11 @@ export interface ExitResumeHintOptions {
 /** What ccc prints once Claude Code has exited, if anything. */
 export function exitResumeHint(opts: ExitResumeHintOptions): string | undefined {
   if (!opts.interactive) return undefined;
-  const resume = resumeHintText({
+  return resumeHintText({
     sessionId: opts.sessionId,
     envPrefix: opts.mode === "production" ? undefined : opts.mode,
     color: opts.color,
   });
-  return resume && opts.page
-    ? `${resume}🌿 MemTree · ${countedLink(opts.page.url, opts.page.sourceTokens)}\n` : resume;
 }
 
 /** The hint to print, or undefined when there is no session id to offer. */

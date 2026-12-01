@@ -14,6 +14,7 @@
  * call opens it: those tools take the tree id as `tree`.
  */
 import { bracketedSpan, formatTime, formatTimeSpan, MissingTimeNote } from "./memtree-times.js";
+import { countedLink } from "./tree-tokens.js";
 import { ToolInputError } from "./memtree-tools.js";
 
 export const SESSIONS_DEFAULT_LIMIT = 20;
@@ -64,7 +65,7 @@ export interface FinderSession {
   request_count?: number;
   tokens?: { prompt?: number; completion?: number; conversation?: number | null };
   /** `times`: when the tree's messages were written, first to last (servers from 2026-11). */
-  latest_tree?: { request_id: string; ref?: string; links?: FinderTreeLinks; times?: unknown } | null;
+  latest_tree?: { request_id: string; ref?: string; source_tokens?: number; links?: FinderTreeLinks; times?: unknown } | null;
   /** How it ended, from the newest stored record (polychat memtree_session_endings.py). */
   ending?: FinderSessionEnding | null;
 }
@@ -309,8 +310,9 @@ export function formatSessions(
     const tree = s.latest_tree;
     if (tree?.request_id) {
       const ref = tree.ref ?? tree.request_id;
+      const page = tree.links?.url && countedLink({ url: tree.links.url, size: tree.source_tokens });
       out.push(
-        `    latest tree: ${tree.request_id}${bracketedSpan(tree.times)}${tree.links?.url ? ` (${tree.links.url})` : ""}; ` +
+        `    latest tree: ${tree.request_id}${bracketedSpan(tree.times)}${page ? ` (${page})` : ""}; ` +
           `browse it with read_node {"tree": "${ref}", "id": 0}, or search it with search {"tree": "${ref}", "query": …}`
       );
     }

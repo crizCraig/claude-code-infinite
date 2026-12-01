@@ -8,8 +8,8 @@
  * that never render text (for example, a tool-only response).
  */
 
-import { countedLink } from "./tree-tokens.js";
 import { CLAUDE_PID_HEADER } from "./host-session.js";
+import { countedLink, type TreeLink } from "./tree-tokens.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -165,11 +165,9 @@ type NoticeText = string | (() => string);
 type LinkResolver = (sessionId: string | undefined) => SuccessLink | undefined;
 
 /** A link to show on the success line, shown once per distinct `key`. */
-export interface SuccessLink {
+export interface SuccessLink extends TreeLink {
   /** What makes this link news — e.g. the index it stands for, not its URL. */
   key: string;
-  link: string;
-  sourceTokens?: number;
   /**
    * A short hint shown after the link, e.g.
    * "not used to compress this session" when the turn behind the page was
@@ -375,7 +373,7 @@ export class NoticeDeliveryQueue {
    */
   resumeLine(link: SuccessLink, sessionId?: string): string {
     this.deliveryFor(sessionId).trailer = link.key;
-    this.deliveryFor(sessionId).trailerUrl = link.link;
+    this.deliveryFor(sessionId).trailerUrl = link.url;
     this.deliveryFor(sessionId).link = link.key;
     return this.linkNotice(this.newLinkLabel(), link);
   }
@@ -589,10 +587,10 @@ export class NoticeDeliveryQueue {
     const first = this.isFirstLink(sessionId);
     const delivered = this.deliveryFor(sessionId);
     delivered.link = link.key;
-    delivered.successPage = noticePageIdentity(link.link);
+    delivered.successPage = noticePageIdentity(link.url);
     delivered.trailer = link.key;
-    delivered.trailerUrl = link.link;
-    const below = first ? this.firstTreeNotice(link, sessionId) : urlLine(countedLink(link.link, link.sourceTokens));
+    delivered.trailerUrl = link.url;
+    const below = first ? this.firstTreeNotice(link, sessionId) : urlLine(countedLink(link));
     return `${this.styleSuccess(text)}\n${below}`;
   }
 
@@ -608,7 +606,7 @@ export class NoticeDeliveryQueue {
     if (!this.link) return undefined;
     try {
       const link = this.link(sessionId);
-      return link?.link && link.key ? link : undefined;
+      return link?.url && link.key ? link : undefined;
     } catch {
       return undefined;
     }
@@ -623,7 +621,7 @@ export class NoticeDeliveryQueue {
     } catch {
       return undefined;
     }
-    return link?.link && link.key && link.key !== this.deliveryFor(sessionId).link ? link : undefined;
+    return link?.url && link.key && link.key !== this.deliveryFor(sessionId).link ? link : undefined;
   }
 
   /**
@@ -640,16 +638,16 @@ export class NoticeDeliveryQueue {
     } catch {
       return undefined;
     }
-    if (!link?.link || !link.key) return undefined;
+    if (!link?.url || !link.key) return undefined;
     const delivered = this.deliveryFor(sessionId);
-    if (this.trailerPlacement === "turn" && delivered.successPage === noticePageIdentity(link.link)) return undefined;
-    const isNew = link.key !== delivered.trailer && link.link !== delivered.trailerUrl;
+    if (this.trailerPlacement === "turn" && delivered.successPage === noticePageIdentity(link.url)) return undefined;
+    const isNew = link.key !== delivered.trailer && link.url !== delivered.trailerUrl;
     // "turn": one line per user turn, and only when the index changed.
     if (this.trailerPlacement === "turn" && !isNew) return undefined;
     const first = this.isFirstLink(sessionId);
-    if (!first && statusLineShows?.(link.link)) return undefined;
+    if (!first && statusLineShows?.(link.url)) return undefined;
     delivered.trailer = link.key;
-    delivered.trailerUrl = link.link;
+    delivered.trailerUrl = link.url;
     if (first) return this.firstTreeNotice(link, sessionId);
     const label = isNew ? this.newLinkLabel() : this.styleDim(LINK_LABEL);
     return this.linkNotice(label, link);
@@ -668,7 +666,7 @@ export class NoticeDeliveryQueue {
     const title = this.color
       ? `${ANSI_BOLD}${this.styleSuccess(FIRST_TREE_TITLE)}${ANSI_NORMAL_INTENSITY}`
       : FIRST_TREE_TITLE;
-    const notice = linkLines(title, countedLink(link.link, link.sourceTokens), FIRST_TREE_VALUE);
+    const notice = linkLines(title, countedLink(link), FIRST_TREE_VALUE);
     const firstEver = this.askIntro((intro) => intro.isFirstEver(sessionId)) === true;
     this.askIntro((intro) => intro.markShown(sessionId));
     return firstEver ? `${notice}\n  ${this.styleDim(FIRST_EVER_HINT)}` : notice;
@@ -685,7 +683,7 @@ export class NoticeDeliveryQueue {
 
   /** The link notice with its note dim. */
   private linkNotice(label: string, link: SuccessLink): string {
-    return linkLines(label, countedLink(link.link, link.sourceTokens), link.note && this.styleDim(link.note));
+    return linkLines(label, countedLink(link), link.note && this.styleDim(link.note));
   }
 
   private styleDim(text: string): string {

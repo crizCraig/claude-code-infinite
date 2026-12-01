@@ -1,16 +1,17 @@
+/** Keep only the URL and the size supplied for that page. */
+export function treeLink({ url, size }) {
+    const tokens = sourceTokens(size);
+    return tokens === undefined ? { url } : { url, size: tokens };
+}
 /** Estimated source tokens for the linked tree, as measured by its root node. */
-export function sourceTokens(value) {
+function sourceTokens(value) {
     return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 export function tokenLabel(value) {
     const tokens = sourceTokens(value);
     if (tokens === undefined)
         return undefined;
-    // Just the number (Craig, 2026-11-30): "9.2M", not "9.2M tokens".
-    return compactCount(tokens);
-}
-// The status-line CLI starts fresh every render. Arithmetic avoids cold-starting ICU.
-function compactCount(tokens) {
+    // Arithmetic avoids starting ICU on each status-line render.
     if (tokens < 1_000)
         return String(tokens);
     const thousands = Math.round(tokens / 1_000);
@@ -25,8 +26,9 @@ function compactCount(tokens) {
     return `${Math.round(tokens / 100_000_000_000) / 10}T`;
 }
 /** The URL stays separate so hyperlink targets and the plain URL printed by ccc link stay usable. */
-export function countedLink(url, tokens) {
-    const label = tokenLabel(tokens);
+export function countedLink(link, formatUrl) {
+    const url = formatUrl ? formatUrl(link.url) : link.url;
+    const label = tokenLabel(link.size);
     return label === undefined ? url : `${label} · ${url}`;
 }
 //# sourceMappingURL=tree-tokens.js.map

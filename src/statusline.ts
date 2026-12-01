@@ -23,8 +23,8 @@ import os from "node:os";
 import path from "node:path";
 import { getConfigDir } from "./config.js";
 import { terminalSupportsHyperlinks } from "./hooks.js";
-import { tokenLabel, countedLink } from "./tree-tokens.js";
-import { type StatusLink, readStatusPage, recordStatuslineRender } from "./status-link.js";
+import { tokenLabel, countedLink, type TreeLink } from "./tree-tokens.js";
+import { readStatusPage, recordStatuslineRender } from "./status-link.js";
 
 /** What `install` puts in settings.json. */
 export const STATUSLINE_COMMAND = "ccc statusline";
@@ -95,7 +95,7 @@ async function statuslineOutput(input: string, paths: StatuslinePaths, env: Node
   if (env[WRAPPED_ENV]) return { text: "", sessionId };
   const wrapped = savedStatusLine(savedFile(paths));
   const base = wrapped ? await runWrapped(wrapped.command, input) : "";
-  const page = readStatusPage(sessionId, paths.links, env.CCC_STATUSLINE_RUN_ID);
+  const page = readStatusPage(sessionId, paths.links);
   const url = page?.url;
   const segment = formatLink(page, env);
   return { sessionId, url, text: base && segment ? `${base}${STATUSLINE_SEPARATOR}${segment}` : base || segment };
@@ -105,16 +105,16 @@ async function statuslineOutput(input: string, paths: StatuslinePaths, env: Node
 export function linkSegment(
   sessionId: unknown, env: NodeJS.ProcessEnv = process.env, dir?: string
 ): string {
-  return formatLink(readStatusPage(sessionId, dir, env.CCC_STATUSLINE_RUN_ID), env);
+  return formatLink(readStatusPage(sessionId, dir), env);
 }
 
-function formatLink(page: StatusLink | undefined, env: NodeJS.ProcessEnv): string {
+function formatLink(page: TreeLink | undefined, env: NodeJS.ProcessEnv): string {
   if (!page) return "";
-  const { url, sourceTokens } = page;
+  const { url } = page;
   const mode = env.CCC_STATUSLINE_LINK;
   const osc8 = mode === "osc8" || (mode !== "url" && terminalSupportsHyperlinks(env, { isTTY: true }));
-  if (!osc8) return countedLink(url, sourceTokens);
-  const size = tokenLabel(sourceTokens);
+  if (!osc8) return countedLink(page);
+  const size = tokenLabel(page.size);
   const label = size ? `${STATUSLINE_LABEL} · ${size}` : STATUSLINE_LABEL;
   return `\x1b]8;;${url}\x1b\\${label}\x1b]8;;\x1b\\`;
 }

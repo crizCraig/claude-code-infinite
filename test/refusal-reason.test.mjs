@@ -47,7 +47,7 @@ test("indexing behind: the server's ETA and the un-indexed tokens", () => {
     indexBehind: true, indexLag: { etaSeconds: 170, unindexedTokens: 1_200_000 } };
   const cause = refusalCause(rec, facts(rec));
   assert.deepEqual(cause, { kind: "indexing", secondsLeft: 170, unindexedTokens: 1_200_000 });
-  assert.equal(refusalMessage(cause, LINK),
+  assert.equal(refusalMessage(cause, { url: LINK }),
     `MemTree is still indexing ~1.2M new tokens (~3 min). Retry then. Session: ${LINK}`);
 });
 
@@ -64,13 +64,13 @@ test("indexing behind with no server estimate: un-indexed tokens at the indexing
   const cause = refusalCause(rec, facts(rec));
   assert.equal(cause.secondsLeft, undefined);
   const minutes = Math.ceil(400_000 / INDEX_TOKENS_PER_MINUTE);
-  assert.equal(refusalMessage(cause, LINK),
+  assert.equal(refusalMessage(cause, { url: LINK }),
     `MemTree is still indexing ~400k new tokens (~${minutes} min). Retry then. Session: ${LINK}`);
 });
 
 test("indexing behind with nothing to estimate from: retry in a few minutes", () => {
   const rec = { ...REFUSED_413, indexBehind: true };
-  assert.equal(refusalMessage(refusalCause(rec, facts(rec)), LINK),
+  assert.equal(refusalMessage(refusalCause(rec, facts(rec)), { url: LINK }),
     `MemTree is still indexing this session's newest messages. Retry in a few minutes. Session: ${LINK}`);
 });
 
@@ -78,7 +78,7 @@ test("upload timeout (2026-11-12, reason budget): size, time, the next try's bud
   const cause = refusalCause(BUDGET_TIMEOUT, facts(BUDGET_TIMEOUT, { nextCompressBudgetMs: 277_234 }));
   assert.deepEqual(cause, { kind: "upload-timeout", bytes: 50572609, ms: 138617,
     nextBudgetMs: 277_234 });
-  assert.equal(refusalMessage(cause, LINK),
+  assert.equal(refusalMessage(cause, { url: LINK }),
     "MemTree timed out after 139 s on this 51 MB request (likely a slow upload). Retry: the " +
     "next try waits up to 277 s. CCC_COMPRESS_TIMEOUT_MS (ms) raises the base wait. " +
     `Session: ${LINK}`);
@@ -87,7 +87,7 @@ test("upload timeout (2026-11-12, reason budget): size, time, the next try's bud
 test("upload timeout after a prefix mismatch is still the upload; no longer budget left", () => {
   const cause = refusalCause(PREFIX_TIMEOUT, facts(PREFIX_TIMEOUT));
   assert.equal(cause.kind, "upload-timeout");
-  const message = refusalMessage(cause, LINK);
+  const message = refusalMessage(cause, { url: LINK });
   assert.match(message, /^MemTree timed out after 139 s on this 51 MB request \(likely a slow upload\)\. Retry, ideally on a faster connection\. CCC_COMPRESS_TIMEOUT_MS/);
   assert.doesNotMatch(message, /couldn't fit|memtree-compact|\/clear/);
 });
@@ -96,20 +96,20 @@ test("prefix mismatch whose compress failed: MemTree is rebuilding the compresse
   const rec = { ...PREFIX_TIMEOUT, compress: { ms: 2_100, ok: false, timedOut: false, status: 502 } };
   const cause = refusalCause(rec, facts(rec));
   assert.deepEqual(cause, { kind: "rebuilding" });
-  assert.equal(refusalMessage(cause, LINK),
+  assert.equal(refusalMessage(cause, { url: LINK }),
     "MemTree is rebuilding this session's compressed history (Claude Code resent earlier " +
     `messages changed). Retry in a minute. Session: ${LINK}`);
   assert.deepEqual(refusalCause(rec, facts(rec, { indexSecondsLeft: 600 })), { kind: "rebuilding" },
     "a lane's index wait says nothing about this rebuild");
   const timed = refusalCause({ ...rec, indexLag: { etaSeconds: 90 } }, facts(rec));
-  assert.equal(refusalMessage(timed, LINK),
+  assert.equal(refusalMessage(timed, { url: LINK }),
     "MemTree is rebuilding this session's compressed history (Claude Code resent earlier " +
     `messages changed) (~2 min). Retry then. Session: ${LINK}`);
 });
 
 test("a compress that failed with an error: retry, then compact", () => {
   const rec = { ...BUDGET_TIMEOUT, compress: { ms: 139, ok: false, timedOut: false, status: 500 } };
-  assert.equal(refusalMessage(refusalCause(rec, facts(rec)), LINK),
+  assert.equal(refusalMessage(refusalCause(rec, facts(rec)), { url: LINK }),
     "MemTree couldn't compress this turn (HTTP 500). Retry in a minute; if it keeps failing, " +
     `run /ccc:memtree-compact or /clear. Session: ${LINK}`);
 });
@@ -117,7 +117,7 @@ test("a compress that failed with an error: retry, then compact", () => {
 test("over budget with indexing done (MemTree refused, or compressed and still too big)", () => {
   const cause = refusalCause(REFUSED_413, facts(REFUSED_413));
   assert.deepEqual(cause, { kind: "over-budget", inputTokens: 3024529, contextTokens: 1000000 });
-  assert.equal(refusalMessage(cause, LINK),
+  assert.equal(refusalMessage(cause, { url: LINK }),
     "MemTree couldn't fit this request (~3M tokens) in the model's 1M-token context window. " +
     `Run /ccc:memtree-compact or /clear. Session: ${LINK}`);
   const compressedTooBig = { ...REFUSED_413, compress: { ms: 900, ok: true, timedOut: false },
@@ -170,7 +170,7 @@ test("a timeout that was not a large upload's whole long budget: MemTree was slo
     compress: { ms: 20_000, ok: false, timedOut: true } };
   const cause = refusalCause(rec, facts(rec, { nextCompressBudgetMs: 999_000 }));
   assert.deepEqual(cause, { kind: "slow-answer", ms: 20_000 });
-  assert.equal(refusalMessage(cause, LINK),
+  assert.equal(refusalMessage(cause, { url: LINK }),
     "MemTree didn't answer within 20 s. Retry in a minute; if it keeps happening, run " +
     `/ccc:memtree-compact or /clear. Session: ${LINK}`);
 });
@@ -178,6 +178,6 @@ test("a timeout that was not a large upload's whole long budget: MemTree was slo
 test("an indexing 413 that stated no time (its 60 s stand-in) is no ETA", () => {
   const rec = { ...REFUSED_413, indexBehind: true, indexWait: { secondsLeft: 60, asks: 1, heldMs: 0 },
     indexLag: { unindexedTokens: 1_200_000 } };
-  assert.equal(refusalMessage(refusalCause(rec, facts(rec)), LINK),
+  assert.equal(refusalMessage(refusalCause(rec, facts(rec)), { url: LINK }),
     `MemTree is still indexing ~1.2M new tokens (~30 min). Retry then. Session: ${LINK}`);
 });

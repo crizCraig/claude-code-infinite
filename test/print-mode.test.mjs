@@ -99,7 +99,7 @@ function fakeClaudeHome({
 }
 
 function runCcc(args, extraEnv = {}, home_ = {}, nodeArgs = []) {
-  const { home, bin } = home_.home ? home_ : fakeClaudeHome(home_);
+  const { home, bin } = fakeClaudeHome(home_);
   const env = {
     ...process.env, HOME: home, USERPROFILE: home, CCC_NO_DIAGNOSTICS: "1",
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
@@ -120,7 +120,7 @@ function runCcc(args, extraEnv = {}, home_ = {}, nodeArgs = []) {
     child.stdin.end();
     child.on("error", reject);
     child.on("close", (code) => {
-      if (!home_.home) fs.rmSync(home, { recursive: true, force: true });
+      fs.rmSync(home, { recursive: true, force: true });
       resolve({ code, stdout, stderr });
     });
   });
@@ -239,77 +239,16 @@ test("status-link files and refreshes match v1.0.38, including manual snippets a
       else assert.doesNotMatch(stderr, /status-link-file/);
     });
   }
-});
-
-test("a restarted proxy shows only counts received in its own session", async t => {
-  const lookup = { status: 503, sessions: [] };
-  const url = "https://example.org/m/ea18af90658b";
-  const server = http.createServer((req, res) => {
-    req.resume();
-    res.setHeader("content-type", "application/json");
-    if (req.url.endsWith("/v1/context_memory")) {
-      res.setHeader("x-polychat-memtree-url", url);
-      res.setHeader("x-polychat-memtree-index", "index-a");
-      res.setHeader("x-polychat-memtree-source-tokens", "9200000");
-      res.end(JSON.stringify({ compressed: true, messages: [{ role: "user", content: "memory" }],
-        usage: { prompt_tokens: 200000, completion_tokens: 100000 } }));
-    } else if (req.url.includes("/v1/memtree/sessions?")) {
-      res.statusCode = lookup.status;
-      res.end(JSON.stringify({ sessions: lookup.sessions }));
-    } else if (req.url === "/v1/messages") res.end('{"type":"message","content":[{"type":"text","text":"ok"}]}');
-    else res.end('{"paid":true}');
-  });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => server.close());
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  const fixture = fakeClaudeHome({ authStatus: { loggedIn: false }, sessionScript: `
-    const { execFileSync } = await import("node:child_process");
-    const hookDir = args[args.indexOf("--plugin-dir") + 1];
-    const hook = JSON.parse(fs.readFileSync(hookDir + "/hooks/hooks.json")).hooks.UserPromptSubmit[0].hooks[0].url;
-    async function post(url, body) {
-      return fetch(url, { method: "POST", headers: { "content-type": "application/json",
-        "x-claude-code-session-id": "session-1" }, body: JSON.stringify(body) });
-    }
-    const render = () => execFileSync(process.execPath, [${JSON.stringify(CLI)}, "statusline"],
-      { input: '{"session_id":"session-1"}', encoding: "utf8" });
-    console.log("before lookup", render());
-    const resume = await post(hook, { hook_event_name: "SessionStart", session_id: "session-1", source: "resume" });
-    console.log("resume", await resume.text());
-    if (process.env.SEED_TREE === "1") {
-      await post(hook, { hook_event_name: "UserPromptSubmit", session_id: "session-1", prompt: "again", prompt_id: "p" });
-      await post(process.env.ANTHROPIC_BASE_URL + "/v1/messages", { model: "claude-x", max_tokens: 64,
-        messages: [{ role: "user", content: "first" }, { role: "assistant", content: "answer" },
-          { role: "user", content: "again" }] });
-    }
-    console.log("rendered", render());
-  ` });
-  t.after(() => fs.rmSync(fixture.home, { recursive: true, force: true }));
-  const run = async (seed = false) => {
-    const { code, stdout, stderr } = await runCcc([], { CCC_LOCAL_BASE_URL: origin,
-      CCC_ANTHROPIC_UPSTREAM: origin, CCC_HTTPS_PROXY_MODE: "0", CCC_MEMTREE_MCP: "0",
-      CCC_STATUSLINE_AUTO: "0", CCC_STATUSLINE_LINK: "url", SEED_TREE: seed ? "1" : "0" },
-      fixture, ["--import", "data:text/javascript,process.stdin.isTTY=process.stdout.isTTY=true"]);
+  await t.test("interactive exit prints only the resume hint even with a sized tree", async () => {
+    const url = "https://example.org/m/ea18af90658b";
+    session.latest_tree = { request_id: "ea18af90658b", links: { url }, source_tokens: 9200000 };
+    const { code, stdout, stderr } = await runCcc([], { ...env, CCC_MEMTREE_LINK: "turn" },
+      { sessionScript: resumeAndMessagesScript, authStatus: { loggedIn: false } },
+      ["--import", "data:text/javascript,process.stdin.isTTY=process.stdout.isTTY=true"]);
     assert.equal(code, 0, stderr);
-    return stripAnsi(stdout + stderr);
-  };
-  assert.ok((await run(true)).includes(`rendered 9.2M · ${url}`));
-  const store = path.join(fixture.home, ".claude-code-infinite", "memtree-links.json");
-  const links = JSON.parse(fs.readFileSync(store));
-  assert.equal(links["session-1"].sourceTokens, undefined);
-  // An older build may have left a count in the resume store.
-  links["session-1"].sourceTokens = 9200000;
-  fs.writeFileSync(store, JSON.stringify(links));
-  const offline = await run();
-  assert.doesNotMatch(offline, /9\.2M/);
-  assert.ok(offline.includes(`rendered ${url}`));
-  lookup.status = 200;
-  lookup.sessions = [{ session_id: "session-1", latest_tree: {
-    request_id: "ea18af90658b", source_tokens: 12000, links: { url },
-  } }];
-  const online = await run();
-  assert.ok(online.includes(`before lookup ${url}`));
-  assert.ok(online.includes(`rendered 12k · ${url}`));
-  assert.ok(online.includes(`🌿 MemTree · 12k · ${url}`));
+    assert.match(stripAnsi(stdout), /Resume with MemTree:\nccc local --resume session-1\s*$/);
+    assert.ok(!stdout.includes(url) && !stdout.includes(sessionUrl));
+  });
 });
 
 test("Windows reports a skipped wrapper once on interactive stderr and stays quiet about it in print mode", {

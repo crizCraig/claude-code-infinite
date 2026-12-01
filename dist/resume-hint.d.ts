@@ -3,7 +3,6 @@
  * "Resume this session with: claude --resume <id>": resuming with plain
  * `claude` would skip MemTree, so name the ccc form too.
  */
-import type { StatusLink } from "./status-link.js";
 export interface ResumeHintOptions {
     sessionId: string | undefined;
     /** The environment ccc was started with (`ccc staging`), if not production. */
@@ -11,7 +10,6 @@ export interface ResumeHintOptions {
     color: boolean;
 }
 export interface ExitResumeHintOptions {
-    page?: StatusLink;
     /** Interactive UI only: `-p`/non-TTY output must stay byte-for-byte vanilla. */
     interactive: boolean;
     sessionId: string | undefined;

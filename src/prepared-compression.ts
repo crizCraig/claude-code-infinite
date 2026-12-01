@@ -16,6 +16,8 @@
  * owns the prefixes (their shape is its StablePrefix).
  */
 
+import type { TreeLink } from "./tree-tokens.js";
+
 /** Room left below the window for the reply (output and thinking). */
 export const COMPRESSION_RESERVE_TOKENS = 40_000;
 /** Preparing starts at this share of the trigger: 850k of 960k. */
@@ -60,7 +62,7 @@ export interface Prepared<P> {
   /** The trigger it was prepared against; a change discards it. */
   triggerTokens: number;
   /** Its MemTree page, the session's memory source once it is adopted. */
-  source?: { url: string; index: string; seq: number };
+  source?: TreeLink & { index: string; seq: number };
 }
 
 /** What the planner's size says about preparing for a session. */

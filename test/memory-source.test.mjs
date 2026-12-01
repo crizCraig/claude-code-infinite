@@ -51,7 +51,7 @@ function send(h, messages) {
   });
 }
 
-const page = (id) => ({ memtreeUrl: `https://app/m/${id}-s`, memtreeIndex: id });
+const page = (id) => ({ memtreePage: { url: `https://app/m/${id}-s` }, memtreeIndex: id });
 const adopted = (text, id) => ({ messages: [{ role: "user", content: text }],
   flattened_messages: [{ role: "user", content: text }], compressed: true,
   usage: { prompt_tokens_details: { cached_tokens: 1 } }, ...page(id) });

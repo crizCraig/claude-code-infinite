@@ -1,3 +1,4 @@
+import type { TreeLink } from "./tree-tokens.js";
 /** The stored fields of a stable prefix (proxy.ts StablePrefix, minus sizes). */
 export interface PersistedPrefix {
     originalSystemHash: string;
@@ -18,8 +19,7 @@ export interface PersistedPrefix {
     modelContextLimit: number;
 }
 /** The MemTree page the prefix's memory came from (memory-source pointer). */
-export interface PersistedSource {
-    url: string;
+export interface PersistedSource extends TreeLink {
     index: string;
     compressed: boolean;
 }

@@ -26,7 +26,7 @@ test("subscribe link comes from the 402 detail, tagged source=ccc", () => {
 });
 
 test("notice text: headline, bare link line, continues line, account, page link", () => {
-  const text = paymentNoticeText(DETAIL, "https://memtree.dev/m/abc");
+  const text = paymentNoticeText(DETAIL, { url: "https://memtree.dev/m/abc" });
   assert.deepEqual(text.split("\n"), [
     PAYMENT_PAUSED_HEADLINE,
     `  ${CHECKOUT}&source=ccc`,
@@ -51,7 +51,7 @@ test("throttle: first time due, then quiet until the interval passes", () => {
 });
 
 test("warning styling leaves link lines bare in both colour modes", () => {
-  const text = paymentNoticeText(DETAIL, "https://memtree.dev/m/abc");
+  const text = paymentNoticeText(DETAIL, { url: "https://memtree.dev/m/abc" });
   for (const color of [true, false]) {
     const queue = new NoticeDeliveryQueue(undefined, undefined, color);
     queue.queueSuffix(text);

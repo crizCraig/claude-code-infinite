@@ -7,6 +7,7 @@
  * rendered delta. Stop's top-level systemMessage is the fallback for turns
  * that never render text (for example, a tool-only response).
  */
+import { type TreeLink } from "./tree-tokens.js";
 /** The resume-guidance hook's path (resume-guidance.ts): the notice hook's secret path plus this. */
 export declare const RESUME_GUIDANCE_HOOK_SUFFIX = "/resume-guidance";
 /**
@@ -83,11 +84,9 @@ type NoticeText = string | (() => string);
  */
 type LinkResolver = (sessionId: string | undefined) => SuccessLink | undefined;
 /** A link to show on the success line, shown once per distinct `key`. */
-export interface SuccessLink {
+export interface SuccessLink extends TreeLink {
     /** What makes this link news — e.g. the index it stands for, not its URL. */
     key: string;
-    link: string;
-    sourceTokens?: number;
     /**
      * A short hint shown after the link, e.g.
      * "not used to compress this session" when the turn behind the page was

@@ -47,8 +47,8 @@ import { refusalCause, refusalMessage } from "./refusal-reason.js";
 import { AGENT_RESULT_WAITING_LINE, LaneActivity, heavyRequestNoticeText } from "./lane-activity.js";
 import { LaneCacheClock, coldCacheSample, coldCacheWorthCompressing } from "./cold-cache.js";
 import { SlowUploads } from "./slow-upload.js";
-import { countedLink } from "./tree-tokens.js";
-import { readStatusLink, recentlyRenderedLink } from "./status-link.js";
+import { countedLink, treeLink } from "./tree-tokens.js";
+import { readStatusLink, readStatusPage, recentlyRenderedLink } from "./status-link.js";
 import { freshFailure, networkFailureOf, unreachableMessage, } from "./network-failure.js";
 import { createCountTokensSession, CountTokensCooldowns, plausibleSample, } from "./count-tokens.js";
 import { RequestSizing, estimateRequestTokens, fitsMeasured, fitsNative, outputReservation } from "./request-sizing.js";
@@ -72,7 +72,6 @@ import { keyInvalidNoticeText, keyInvalidRefusalMessage } from "./key-status.js"
 import { KEY_INVALID_KIND, ModelContextNotices, PAUSED_KIND, keyInvalidModelContext, lastToldKindInFile, pausedModelContext } from "./model-context.js";
 import { PaymentNoticeThrottle, pausedCompactionText, pausedRefusalMessage, paymentNoticeText } from "./payment-notice.js";
 import { MEMTREE_LINKS_MAX_SESSIONS } from "./memtree-links.js";
-import { treeLookupRefused } from "./memtree-newest.js";
 import { describeClaudeCodeRequest, inspectMonitorTranscript, knownSideRequestKind, transcriptWarning, isClaudeCodeSideRequest, memtreeClientMeta, notSessionConversation, sessionTag, } from "./cc-request.js";
 import { isResumableSessionId } from "./resume-hint.js";
 import { isSubagentCall, postToolUseOutput, SUBAGENT_RESULT_HINT, subagentMemoryHintText, subagentStartOutput, } from "./subagent-hint.js";
@@ -250,7 +249,7 @@ function noteIndexLag(opts, rec, result) {
 }
 /** Mark a lane as waiting for the tree behind `result`'s MemTree page. */
 function awaitIndex(opts, attempt, record, result) {
-    const pageId = result.memtreeUrl ? memtreePageId(result.memtreeUrl) : undefined;
+    const pageId = result.memtreePage ? memtreePageId(result.memtreePage.url) : undefined;
     if (!pageId)
         return;
     attempt.awaitingIndex = {
@@ -417,7 +416,6 @@ export function startProxy(opts) {
         newestTrees: opts.newestTrees,
         statusLinks: opts.statusLinks,
         stableSessionLinks: new Map(),
-        treeSizes: new Map(),
         statusLinkRefresh: opts.statusLinkRefresh === true,
         statusLineSince: opts.statusLineSince,
         memtreeLinkPlacement: opts.memtreeLinkPlacement ?? "turn",
@@ -436,17 +434,9 @@ export function startProxy(opts) {
     };
     installMemtreeLink(state, state.memtreeLinkPlacement);
     // A newer tree from the background lookup reaches the status line without a turn ending.
-    opts.newestTrees?.onTree((sessionId, tree, tokens) => {
-        if (tokens !== undefined)
-            noteTreeSize(state, sessionId, tree.url, tokens ?? undefined);
-        publishStatusLink(state, sessionId);
-    });
+    opts.newestTrees?.onTree((sessionId) => publishStatusLink(state, sessionId));
     opts.newestTrees?.onSessionLink((sessionId) => publishStatusLink(state, sessionId));
-    opts.newestTrees?.onNoTree((sessionId, clearSizeOnly) => {
-        clearTreeSize(state, sessionId);
-        if (!clearSizeOnly)
-            publishStatusLink(state, sessionId);
-    });
+    opts.newestTrees?.onNoTree((sessionId) => publishStatusLink(state, sessionId));
     state.notices.setFirstTreeIntro(opts.firstTreeIntro ?? null);
     // One handler for the loopback server and, in HTTPS-proxy mode, for the decrypted
     // api.anthropic.com streams (`intercepted`): both are tracked, drained and cancelled alike.
@@ -607,10 +597,10 @@ async function handleRequest(req, res, opts, upstream, state, hookPath, intercep
     }
     const finderPath = req.method === "GET" ? MEMTREE_FINDER_RELAY.get(url.pathname) : undefined;
     if (finderPath) {
-        return handleMemTreeFinder(req, res, opts, state, finderPath, url);
+        return handleMemTreeFinder(req, res, opts, finderPath, url);
     }
     if (req.method === "GET" && url.pathname.startsWith(MEMTREE_PASSTHROUGH_PREFIX)) {
-        return handleMemTreePassthrough(req, res, opts, state, url);
+        return handleMemTreePassthrough(req, res, opts, url);
     }
     if (req.method === "POST" && url.pathname === "/v1/messages") {
         return handleMessages(req, res, opts, upstream, state);
@@ -707,7 +697,7 @@ const MEMTREE_PASSTHROUGH_TARGET_RE = /^(?:[A-Za-z0-9-]+(\.json|\/session\.json|
  * response is relayed as-is (status, content type, body); the key never
  * leaves this process.
  */
-async function handleMemTreePassthrough(req, res, opts, state, url) {
+async function handleMemTreePassthrough(req, res, opts, url) {
     const target = url.pathname.slice(MEMTREE_PASSTHROUGH_PREFIX.length);
     if (!MEMTREE_PASSTHROUGH_TARGET_RE.test(target)) {
         res.writeHead(404, { "content-type": "application/json" });
@@ -715,21 +705,7 @@ async function handleMemTreePassthrough(req, res, opts, state, url) {
         return;
     }
     try {
-        const headers = memtreeToolHeaders(req);
-        const upstream = await opts.memtree.fetchMemTree(`/usage/memtree/${target}${url.search}`, req.headers.accept ?? "application/json", undefined, headers);
-        const listedSession = target.startsWith("sessions/") ? target.slice("sessions/".length, -".json".length) : undefined;
-        if (treeLookupRefused(upstream) || (listedSession && listsNoTree(upstream, listedSession))) {
-            const sessionId = listedSession ?? headers["x-claude-code-session-id"];
-            if (sessionId)
-                clearTreeSize(state, sessionId);
-            else {
-                const pageId = target.split(/[./]/, 1)[0];
-                for (const [id, size] of state.treeSizes) {
-                    if (memtreePageId(size.url) === pageId)
-                        clearTreeSize(state, id);
-                }
-            }
-        }
+        const upstream = await opts.memtree.fetchMemTree(`/usage/memtree/${target}${url.search}`, req.headers.accept ?? "application/json", undefined, memtreeToolHeaders(req));
         res.writeHead(upstream.status, { "content-type": upstream.contentType });
         res.end(upstream.body);
     }
@@ -774,45 +750,19 @@ export function memtreeToolHeaders(req) {
     }
     return headers;
 }
-async function handleMemTreeFinder(req, res, opts, state, upstreamPath, url) {
+async function handleMemTreeFinder(req, res, opts, upstreamPath, url) {
     const headers = memtreeToolHeaders(req);
     const meta = memtreeClientMeta({ project: opts.projectMeta });
     if (Object.keys(meta).length)
         headers["x-client-meta"] = JSON.stringify(meta);
     try {
         const upstream = await opts.memtree.fetchMemTree(`${upstreamPath}${url.search}`, req.headers.accept ?? "application/json", undefined, headers);
-        const query = upstreamPath === "/v1/memtree/sessions" ? url.searchParams.get("q") : null;
-        const sessionId = query && SESSION_ID_HEADER_VALUE.test(query) ? query : undefined;
-        if (treeLookupRefused(upstream)) {
-            const affected = sessionId ?? headers["x-claude-code-session-id"];
-            if (affected)
-                clearTreeSize(state, affected);
-        }
-        else if (sessionId && listsNoTree(upstream, sessionId, url.searchParams.has("cursor"))) {
-            clearTreeSize(state, sessionId);
-        }
         res.writeHead(upstream.status, { "content-type": upstream.contentType });
         res.end(upstream.body);
     }
     catch (err) {
         res.writeHead(502, { "content-type": "application/json" });
         res.end(JSON.stringify({ detail: `MemTree fetch failed: ${String(err)}` }));
-    }
-}
-/** Only a definitive session listing can establish absence. A partial search page cannot. */
-function listsNoTree(response, sessionId, hasCursor = false) {
-    if (response.status !== 200)
-        return false;
-    try {
-        const body = JSON.parse(response.body.toString("utf8"));
-        if (Array.isArray(body?.sessions)) {
-            const exact = body.sessions.find((item) => item?.session_id === sessionId);
-            return exact ? exact.latest_tree == null : !hasCursor && !body.next_cursor;
-        }
-        return body?.session_id === sessionId && Array.isArray(body.pages) && !body.pages.length && !body.newest_tree;
-    }
-    catch {
-        return false;
     }
 }
 /**
@@ -840,11 +790,12 @@ async function handleMemTreeCurrent(req, res, opts, state, url) {
         res.end(JSON.stringify({ detail: unknown ? CURRENT_LOOKUP_FAILED : "No MemTree page for this session yet" }));
         return;
     }
+    const link = treeLink(page);
     if (!url.pathname.endsWith(".json")) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({
             id,
-            url: page.url,
+            ...link,
             index: page.index,
             session_id: page.sessionId ?? null,
             compressed: page.compressed,
@@ -853,11 +804,10 @@ async function handleMemTreeCurrent(req, res, opts, state, url) {
     }
     try {
         const upstream = await opts.memtree.fetchMemTree(`/usage/memtree/${id}.json`, req.headers.accept ?? "application/json", undefined, memtreeToolHeaders(req));
-        if (sessionId && treeLookupRefused(upstream))
-            clearTreeSize(state, sessionId);
         res.writeHead(upstream.status, {
             "content-type": upstream.contentType,
-            "x-memtree-page": page.url,
+            "x-memtree-page": link.url,
+            ...(link.size !== undefined && { "x-memtree-source-tokens": String(link.size) }),
         });
         res.end(upstream.body);
     }
@@ -917,7 +867,7 @@ async function currentPageOrServerTree(state, sessionId) {
     if (served)
         return { page: served };
     if (answer.tree) {
-        return { page: { url: answer.tree.url, index: answer.tree.key, compressed: false, sessionId } };
+        return { page: { ...treeLink(answer.tree), index: answer.tree.key, compressed: false, sessionId } };
     }
     return answer.answered ? {} : { unknown: true };
 }
@@ -1280,7 +1230,7 @@ onlyEvent) {
     if (stopMatchesMainPrompt && statusLineSince !== undefined && statusLinks) {
         statusLineShows = url => {
             const rendered = recentlyRenderedLink(parsed.session_id, statusLineSince, statusLinks.dir);
-            return rendered !== undefined && (rendered === url || rendered === state.stableSessionLinks.get(parsed.session_id));
+            return rendered !== undefined && (rendered === url || rendered === state.stableSessionLinks.get(parsed.session_id)?.url);
         };
     }
     const output = parsed.hook_event_name === "Stop" && !stopMatchesMainPrompt
@@ -1489,7 +1439,7 @@ async function handleMessages(req, res, opts, upstream, state) {
         state.newestTrees?.peek(sessionId);
         recapLinkAppenders.set(req, (streamedTextChars) => {
             const link = recapLink(state, sessionId);
-            return link ? recapLinkText(countedLink(link.link, link.sourceTokens), streamedTextChars, link.note) : undefined;
+            return link ? recapLinkText(link, streamedTextChars, link.note) : undefined;
         });
     }
     else if (state.statusLinks && state.statusLinkRefresh) {
@@ -1498,8 +1448,11 @@ async function handleMessages(req, res, opts, upstream, state) {
         // whose stable link is known needs no lookup (that link never changes), only its file
         // written again if another ccc process pruned it (a local read; Codex r9).
         const sessionId = requestSessionId(req);
-        if (sessionId && state.stableSessionLinks.has(sessionId))
-            publishStatusLink(state, sessionId, false);
+        if (sessionId && state.stableSessionLinks.has(sessionId)) {
+            const link = stableSessionLink(state, sessionId);
+            if (readStatusLink(sessionId, state.statusLinks.dir) !== link.url)
+                state.statusLinks.write(sessionId, link);
+        }
         else
             state.newestTrees?.peek(sessionId);
     }
@@ -2411,10 +2364,7 @@ async function handleMessages(req, res, opts, upstream, state) {
             (state.paymentNotice.due() || (overBudget && !nearWindowWarned(state, sessionId)))) {
             // A paused refusal of this very request withdraws it (refuseWholeRequest),
             // and any later one withdraws its near-window line.
-            const page = recapLink(state, sessionId);
-            const handle = state.notices.queueSuffix(() => paymentNoticeText(paymentDetail, page?.link, {
-                overBudget, sourceTokens: treeSizeFor(state, sessionId, page?.link),
-            }), () => {
+            const handle = state.notices.queueSuffix(paymentNoticeText(paymentDetail, recapLink(state, sessionId), { overBudget }), () => {
                 state.paymentNotice.markShown();
                 if (overBudget && sessionId !== undefined)
                     addNearWindowWarned(state, sessionId);
@@ -2632,7 +2582,7 @@ function resumeLinkLine(state, input) {
     if (page && page !== inMemory) {
         rememberMemtreePage(state, sessionId, {
             sessionId,
-            url: page.url,
+            ...treeLink(page),
             index: page.index,
             compressed: page.compressed,
             seq: state.memtreeCallSeq,
@@ -2885,13 +2835,13 @@ function memtreeView(state, sessionId) {
         return `${TRAILER_LABEL} no page yet: this session has not been indexed. The link appears once it has.`;
     }
     try {
-        state.openUrl?.(link.link);
+        state.openUrl?.(link.url);
     }
     catch {
         // The printed link below is the fallback.
     }
     // Blocked-prompt reasons need an explicit hyperlink in styled terminals.
-    return linkLines(LINK_LABEL, countedLink(viewUrl(link.link), link.sourceTokens), link.note);
+    return linkLines(LINK_LABEL, countedLink(link, viewUrl), link.note);
 }
 /**
  * The usage dashboard link that `/memtree` ends with,
@@ -2916,11 +2866,9 @@ function sessionLink(state, sessionId, source) {
     // The note suggests /memtree-compact, which cannot run while MemTree is paused.
     const note = source && !source.compressed && state.unpaidDetail() === null
         ? { note: NOT_COMPRESSED_NOTE } : {};
-    const url = newest?.url ?? source?.url;
-    const key = newest?.key ?? source?.index;
-    if (!url || !key)
-        return undefined;
-    return { key, link: url, sourceTokens: treeSizeFor(state, sessionId, url), ...note };
+    if (newest)
+        return { ...newest, ...note };
+    return source ? { ...source, key: source.index, ...note } : undefined;
 }
 /**
  * The recap's link: the session's newest tree like the Stop trailer, since the
@@ -2945,9 +2893,9 @@ function nextMemtreeCallSeq(state) {
  * uncompressed call) changes nothing.
  */
 function noteMemtreePage(state, seq, sessionId, result) {
-    const url = result?.memtreeUrl;
+    const page = result?.memtreePage;
     const index = result?.memtreeIndex;
-    if (!sessionId || !url || !index)
+    if (!sessionId || !page || !index)
         return;
     const latest = state.memtreePages.get(sessionId);
     if (latest && latest.seq >= seq)
@@ -2956,39 +2904,22 @@ function noteMemtreePage(state, seq, sessionId, result) {
     // A cached newest tree may predate this page; ask again (first, so the status line's
     // link is this page until the lookup answers).
     state.newestTrees?.invalidate(sessionId);
-    rememberMemtreePage(state, sessionId, { sessionId, url, index, compressed, seq });
-    state.memtreeLinkStore?.put(sessionId, { url, index, compressed });
+    rememberMemtreePage(state, sessionId, { sessionId, ...page, index, compressed, seq });
+    state.memtreeLinkStore?.put(sessionId, { ...page, index, compressed });
 }
 /**
  * Record a compress answer's page as the source of the memory now forwarded
  * (memorySourcePages), unless a later-submitted call's memory already is.
  */
 function noteMemorySource(state, seq, sessionId, result) {
-    const url = result.memtreeUrl;
+    const page = result.memtreePage;
     const index = result.memtreeIndex;
-    if (!sessionId || !url || !index)
+    if (!sessionId || !page || !index)
         return;
     const latest = state.memorySourcePages.get(sessionId);
     if (latest && latest.seq >= seq)
         return;
-    const page = { sessionId, url, index, compressed: didMemtreeCompress(result), seq };
-    rememberPage(state.memorySourcePages, sessionId, page);
-}
-function noteTreeSize(state, sessionId, url, tokens) {
-    if (!sessionId)
-        return;
-    if (tokens === undefined)
-        state.treeSizes.delete(sessionId);
-    else
-        boundedSet(state.treeSizes, sessionId, { url, tokens }, MEMTREE_LINKS_MAX_SESSIONS);
-}
-function treeSizeFor(state, sessionId, url) {
-    const size = sessionId ? state.treeSizes.get(sessionId) : undefined;
-    return size && size.url === url ? size.tokens : undefined;
-}
-function clearTreeSize(state, sessionId) {
-    state.treeSizes.delete(sessionId);
-    state.statusLinks?.clearCount(sessionId);
+    rememberPage(state.memorySourcePages, sessionId, { sessionId, ...page, index, compressed: didMemtreeCompress(result), seq });
 }
 function rememberMemtreePage(state, sessionId, page) {
     rememberPage(state.memtreePages, sessionId, page);
@@ -2999,18 +2930,12 @@ function rememberMemtreePage(state, sessionId, page) {
  * names one (always the newest page, so it never goes stale), else the current link as the
  * trailers would show it.
  */
-function publishStatusLink(state, sessionId, publishRecord = true) {
+function publishStatusLink(state, sessionId) {
     if (!state.statusLinks)
         return;
-    const stable = stableSessionLink(state, sessionId);
-    if (stable !== undefined) {
-        const treeUrl = state.newestTrees?.cached(sessionId)?.url ?? state.memtreePages.get(sessionId)?.url;
-        state.statusLinks.write(sessionId, stable, treeSizeFor(state, sessionId, treeUrl), publishRecord);
-        return;
-    }
-    const link = currentSessionLink(state, sessionId);
+    const link = stableSessionLink(state, sessionId) ?? currentSessionLink(state, sessionId);
     if (link !== undefined)
-        state.statusLinks.write(sessionId, link.link, link.sourceTokens, publishRecord);
+        state.statusLinks.write(sessionId, link);
     // Another server's stable link from before a restart, with nothing here to replace it.
     else if (state.newestTrees?.answered(sessionId) && persistedSessionLink(state, sessionId)) {
         state.statusLinks.remove(sessionId);
@@ -3021,8 +2946,8 @@ function publishStatusLink(state, sessionId, publishRecord = true) {
  * later failed or evicted lookup does not put the pinned tree back (Codex r1).
  */
 function stableSessionLink(state, sessionId) {
-    const known = state.newestTrees?.sessionUrl(sessionId) ?? state.stableSessionLinks.get(sessionId);
-    const fresh = known ?? state.newestTrees?.peek(sessionId)?.sessionUrl;
+    const known = state.newestTrees?.sessionLink(sessionId) ?? state.stableSessionLinks.get(sessionId);
+    const fresh = known ?? state.newestTrees?.peek(sessionId)?.sessionLink;
     if (fresh === undefined) {
         // A file from before a restart counts only until this server answers (Codex r10).
         return state.newestTrees?.answered(sessionId) ? undefined
@@ -3041,12 +2966,12 @@ function stableSessionLink(state, sessionId) {
  * stored pinned page (Codex r8), until this server answers for the session.
  */
 function persistedSessionLink(state, sessionId) {
-    const url = state.statusLinks ? readStatusLink(sessionId, state.statusLinks.dir) : undefined;
-    if (url === undefined)
+    const page = state.statusLinks && readStatusPage(sessionId, state.statusLinks.dir);
+    if (!page)
         return undefined;
     try {
-        return new URL(url).pathname.endsWith(`/m/sessions/${encodeURIComponent(sessionId)}`)
-            ? url : undefined;
+        return new URL(page.url).pathname.endsWith(`/m/sessions/${encodeURIComponent(sessionId)}`)
+            ? page : undefined;
     }
     catch {
         return undefined;
@@ -3264,7 +3189,7 @@ function persistStablePrefix(state, sessionId, prefix) {
             targetTokens: prefix.targetTokens,
             explicitTarget: prefix.explicitTarget,
             modelContextLimit: prefix.modelContextLimit,
-        }, page && { url: page.url, index: page.index, compressed: page.compressed });
+        }, page && { ...treeLink(page), index: page.index, compressed: page.compressed });
     });
 }
 /**
@@ -4063,7 +3988,7 @@ async function awaitPreparation(state, sessionId, waitMs, compaction) {
 }
 /** An adopted preparation's MemTree page becomes the session's memory source and page. */
 function notePreparedSource(state, sessionId, source) {
-    const result = { messages: [], compressed: true, memtreeUrl: source.url,
+    const result = { messages: [], compressed: true, memtreePage: treeLink(source),
         memtreeIndex: source.index };
     noteMemtreePage(state, source.seq, sessionId, result);
     noteMemorySource(state, source.seq, sessionId, result);
@@ -4239,8 +4164,8 @@ function preparedFromResult(args, result) {
         explicitTarget: args.explicitTarget,
         modelContextLimit,
     };
-    const source = result.memtreeUrl && result.memtreeIndex && args.linkSeq !== undefined
-        ? { url: result.memtreeUrl, index: result.memtreeIndex, seq: args.linkSeq } : undefined;
+    const source = result.memtreePage && result.memtreeIndex && args.linkSeq !== undefined
+        ? { ...result.memtreePage, index: result.memtreeIndex, seq: args.linkSeq } : undefined;
     return { prefix, atTokens: args.tokens, triggerTokens: args.triggerTokens,
         ...(source ? { source } : {}) };
 }
@@ -4337,7 +4262,6 @@ function preparedCompressMeta(args) {
         tools: Array.isArray(body.tools) ? body.tools : undefined,
         compressionTargetTokens: args.targetTokens,
         prepare: true,
-        onTreeSize: (url, tokens) => noteTreeSize(args.state, sessionId, url, tokens),
         ...(messageUsage && Object.keys(messageUsage).length ? { messageUsage } : {}),
         ...(messageTimes && Object.keys(messageTimes).length ? { messageTimes } : {}),
         sessionId,
@@ -4909,7 +4833,6 @@ async function runBlockingCompressionOnce(args) {
     const carry = args.carry && args.capMs === undefined &&
         carriedBudgetMs(opts, scaledMs) >= budgetMs + CARRY_MIN_EXTRA_MS ? args.carry : undefined;
     const compressMeta = {
-        onTreeSize: (url, tokens) => noteTreeSize(state, args.sessionId, url, tokens),
         // Model + tools drive the server's model-based memory budget
         // (e.g. 800k whole-request target for Fable / Opus 5). Omitting
         // them silently downgrades to the server's static 50k fallback.
@@ -6025,9 +5948,6 @@ function refusalCauseFor(args, inputTokens) {
         nextCompressBudgetMs,
     });
 }
-function displayedTreeLink(page) {
-    return page && countedLink(page.link, page.sourceTokens);
-}
 /** The session's MemTree page (refusal line, status line), as the trailers would show it. */
 function currentSessionLink(state, sessionId) {
     return sessionId === undefined ? undefined
@@ -6047,7 +5967,7 @@ function refuseWholeRequest(args, inputTokens, budgetTokens) {
             : offline ? unreachableRefusal(offline.message)
                 : args.state.fallbackFailures.fail(args.routeKey, { awaitingIndex: args.rec.indexBehind === true,
                     indexSecondsLeft: activeIndexWaits.get(args.rec),
-                    refusalMessage: refusalMessage(cause, displayedTreeLink(currentSessionLink(args.state, requestSessionId(args.req))), agentResultNote(args)) });
+                    refusalMessage: refusalMessage(cause, currentSessionLink(args.state, requestSessionId(args.req)), agentResultNote(args)) });
     args.rec.forwardedBytes = 0;
     args.rec.approxInputTokens = 0;
     // Nothing went out uncompressed: Claude Code retries it (2026-10-28).

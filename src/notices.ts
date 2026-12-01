@@ -9,6 +9,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { countedLink, type TreeLink } from "./tree-tokens.js";
 import { StringDecoder } from "node:string_decoder";
 import type { Message } from "./turns.js";
 import { LINK_LABEL, linkLines, urlLine } from "./hooks.js";
@@ -50,8 +51,8 @@ function formatTokenCount(tokens: number): string {
   }).format(tokens).toLowerCase();
 }
 
-export function compressedNoticeText(memtreeUrl?: string): string {
-  return memtreeUrl ? `${COMPRESSED_NOTICE}\n${urlLine(memtreeUrl)}` : COMPRESSED_NOTICE;
+export function compressedNoticeText(page?: TreeLink): string {
+  return page ? `${COMPRESSED_NOTICE}\n${urlLine(countedLink(page))}` : COMPRESSED_NOTICE;
 }
 /**
  * The trailer under a finished assistant message naming the newest MemTree
@@ -59,8 +60,8 @@ export function compressedNoticeText(memtreeUrl?: string): string {
  * label green the first time an index is shown and dim afterwards, with the
  * URL bare either way.
  */
-export function memtreeTrailerText(memtreeUrl: string, note?: string): string {
-  return linkLines(LINK_LABEL, memtreeUrl, note);
+export function memtreeTrailerText(page: TreeLink, note?: string): string {
+  return linkLines(LINK_LABEL, countedLink(page), note);
 }
 
 /** Trailer qualifier: the index is built, but the conversation still fits the budget and went out whole. */
@@ -336,12 +337,15 @@ export const RECAP_MAX_CHARS = 400;
  * on the URL's line and read as part of the MemTree note.
  */
 export function recapLinkText(
-  link: string,
+  link: TreeLink,
   streamedTextChars: number,
   note?: string
 ): string | undefined {
-  const text = `\n${linkLines(LINK_LABEL, link, note)}\n`;
-  return streamedTextChars + text.length <= RECAP_MAX_CHARS ? text : undefined;
+  const available = RECAP_MAX_CHARS - streamedTextChars;
+  const text = `\n${linkLines(LINK_LABEL, countedLink(link), note)}\n`;
+  if (text.length <= available) return text;
+  const plain = `\n${linkLines(LINK_LABEL, link.url, note)}\n`;
+  return plain.length <= available ? plain : undefined;
 }
 
 /** content_block_start/delta/stop triple for a notice text block. */

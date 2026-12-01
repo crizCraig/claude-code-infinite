@@ -16,6 +16,7 @@
  * - over-budget: everything worked and it still does not fit (today's advice).
  */
 import { MEMTREE_COMPACT_COMMAND, MEMTREE_VIEW_COMMAND, SESSION_PLUGIN_NAME } from "./hooks.js";
+import { countedLink, type TreeLink } from "./tree-tokens.js";
 
 /**
  * Indexing rate assumed when the server gave no estimate: about what we tell partners
@@ -84,8 +85,8 @@ export function refusalCause(rec: RefusalEvidence, facts: RefusalFacts): Refusal
 
 /** The refusal's one line, ending with where the session's MemTree page is; `note`
  * (a sentence, e.g. that an agent's result waits) goes before the link. */
-export function refusalMessage(cause: RefusalCause, sessionLink?: string, note?: string): string {
-  const where = sessionLink ? ` Session: ${sessionLink}`
+export function refusalMessage(cause: RefusalCause, sessionLink?: TreeLink, note?: string): string {
+  const where = sessionLink ? ` Session: ${countedLink(sessionLink)}`
     : ` Session link: /${SESSION_PLUGIN_NAME}:${MEMTREE_VIEW_COMMAND}.`;
   return `${causeText(cause)}${note ? ` ${note}` : ""}${where}`;
 }

@@ -30,44 +30,32 @@ function tmp() {
 test("link files: written on change, read back, unsafe ids never name a file", () => {
   const dir = tmp();
   const files = new StatusLinkFiles(dir);
-  files.write(SESSION, URL1);
+  files.write(SESSION, { url: URL1 });
   assert.equal(readStatusLink(SESSION, dir), URL1);
   const file = path.join(dir, `${SESSION}.url`);
   const before = fs.statSync(file).mtimeMs;
-  files.write(SESSION, URL1);
+  files.write(SESSION, { url: URL1 });
   assert.equal(fs.statSync(file).mtimeMs, before, "unchanged: not rewritten");
-  files.write(SESSION, URL2);
+  files.write(SESSION, { url: URL2 });
   assert.equal(readStatusLink(SESSION, dir), URL2);
-  files.write("../evil", URL1);
-  files.write(SESSION, "javascript:alert(1)");
+  files.write("../evil", { url: URL1 });
+  files.write(SESSION, { url: "javascript:alert(1)" });
   assert.equal(readStatusLink("../evil", dir), undefined);
   assert.equal(readStatusLink(SESSION, dir), URL2);
   assert.deepEqual(fs.readdirSync(dir).sort(), [`${SESSION}.json`, `${SESSION}.url`]);
   assert.equal(readStatusLink(undefined, dir), undefined);
 });
 
-test("publishing a new count for the same URL only writes the display record", t => {
-  const dir = tmp();
-  const files = new StatusLinkFiles(dir);
-  files.write(SESSION, URL1, 950000);
-  const write = t.mock.method(fs, "writeFileSync");
-  files.write(SESSION, URL1, 950000);
-  assert.equal(write.mock.callCount(), 0);
-  files.write(SESSION, URL1, 9200000);
-  assert.equal(write.mock.callCount(), 1);
-  assert.equal(linkSegment(SESSION, { ...APPLE_TERMINAL, CCC_STATUSLINE_RUN_ID: files.runId }, dir), `9.2M · ${URL1}`);
-});
-
 test("link files stay bounded", () => {
   const dir = tmp();
   const files = new StatusLinkFiles(dir, 3);
-  for (let i = 0; i < 25; i++) files.write(`s${i}`, `${URL1}${i}`);
+  for (let i = 0; i < 25; i++) files.write(`s${i}`, { url: `${URL1}${i}` });
   assert.ok(fs.readdirSync(dir).filter(n => n.endsWith(".url")).length <= 3 + 20, "pruned every 20 writes");
 });
 
 test("segment: an OSC 8 link where the terminal has them, else the URL; nothing without a link", () => {
   const dir = tmp();
-  new StatusLinkFiles(dir).write(SESSION, URL1);
+  new StatusLinkFiles(dir).write(SESSION, { url: URL1 });
   assert.equal(linkSegment(SESSION, ITERM, dir), `\x1b]8;;${URL1}\x1b\\🌿 tree\x1b]8;;\x1b\\`);
   assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), URL1);
   assert.equal(linkSegment(SESSION, { ...APPLE_TERMINAL, CCC_STATUSLINE_LINK: "osc8" }, dir),
@@ -81,25 +69,14 @@ test("the status line reads old URL files, formats known sizes and rejects inval
   fs.writeFileSync(path.join(dir, `${SESSION}.url`), URL1 + "\n");
   assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), URL1);
   const files = new StatusLinkFiles(dir);
-  files.write(SESSION, URL1, 9200000);
-  assert.equal(linkSegment(SESSION, { ...ITERM, CCC_STATUSLINE_RUN_ID: files.runId }, dir), `\x1b]8;;${URL1}\x1b\\🌿 tree · 9.2M\x1b]8;;\x1b\\`);
+  files.write(SESSION, { url: URL1, size: 9200000 });
+  assert.equal(linkSegment(SESSION, ITERM, dir), `\x1b]8;;${URL1}\x1b\\🌿 tree · 9.2M\x1b]8;;\x1b\\`);
   assert.equal(fs.readFileSync(path.join(dir, `${SESSION}.url`), "utf8"), URL1 + "\n");
-  files.write(SESSION, URL1, -1);
-  assert.equal(linkSegment(SESSION, { ...APPLE_TERMINAL, CCC_STATUSLINE_RUN_ID: files.runId }, dir), URL1);
+  files.write(SESSION, { url: URL1, size: -1 });
+  assert.equal(linkSegment(SESSION, APPLE_TERMINAL, dir), URL1);
 });
 
-test("an older proxy replacing or removing the URL invalidates the display record", () => {
-  const dir = tmp();
-  const files = new StatusLinkFiles(dir);
-  files.write(SESSION, URL1, 9200000);
-  const file = path.join(dir, `${SESSION}.url`);
-  fs.writeFileSync(file, URL2 + "\n");
-  assert.equal(linkSegment(SESSION, { ...APPLE_TERMINAL, CCC_STATUSLINE_RUN_ID: files.runId }, dir), URL2);
-  fs.unlinkSync(file);
-  assert.equal(linkSegment(SESSION, { ...APPLE_TERMINAL, CCC_STATUSLINE_RUN_ID: files.runId }, dir), "");
-});
-
-test("README shell snippet prints a count only for the matching URL, session and proxy launch", t => {
+test("README shell snippet prints a size only for the matching URL", t => {
   const home = tmp();
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const dir = path.join(home, ".claude-code-infinite", "statusline");
@@ -108,14 +85,14 @@ test("README shell snippet prints a count only for the matching URL, session and
   const snippet = readme.split("**Manage it yourself:**")[1].split("```sh\n")[1].split("```")[0];
   const file = path.join(dir, SESSION);
   fs.writeFileSync(file + ".url", URL1 + "\n");
-  fs.writeFileSync(file + ".json", JSON.stringify({ url: URL1, sourceTokens: 9200000, sessionId: SESSION, runId: "launch" }));
-  function run(runId) {
+  fs.writeFileSync(file + ".json", JSON.stringify({ url: URL1, size: 9200000 }));
+  function run() {
     const shell = process.platform === "win32"
       ? path.join(process.env.ProgramFiles, "Git", "bin", "sh.exe") : "sh";
     const result = spawnSync(shell, ["-c", 'ccc() { "$NODE" "$CLI" "$@"; }\n' + snippet], {
       encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home, CLI, NODE: process.execPath.replaceAll("\\", "/"),
         input: JSON.stringify({ session_id: SESSION }),
-        CCC_STATUSLINE_RUN_ID: runId, CCC_STATUSLINE_LINK: "osc8", CCC_STATUSLINE_WRAPPED: "" },
+        CCC_STATUSLINE_LINK: "osc8", CCC_STATUSLINE_WRAPPED: "" },
     });
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
@@ -123,14 +100,11 @@ test("README shell snippet prints a count only for the matching URL, session and
     return result.stdout;
   }
   const label = (url, suffix = "") => ` | \x1b]8;;${url}\x1b\\🌿 tree${suffix}\x1b]8;;\x1b\\`;
-  assert.equal(run("launch"), label(URL1, " · 9.2M"));
-  assert.equal(run("other"), label(URL1));
+  assert.equal(run(), label(URL1, " · 9.2M"));
   fs.writeFileSync(file + ".url", URL2 + "\n");
-  assert.equal(run("launch"), label(URL2));
-  fs.writeFileSync(file + ".json", JSON.stringify({ sessionId: "another-session", runId: "launch", url: URL2, sourceTokens: 9200000 }));
-  assert.equal(run("launch"), label(URL2));
+  assert.equal(run(), label(URL2));
   fs.unlinkSync(file + ".url");
-  assert.equal(run("launch"), "");
+  assert.equal(run(), "");
 });
 
 /** Craig's kind of status line: a shell command reading Claude Code's JSON from stdin. */
@@ -141,7 +115,7 @@ function setup(statusLine) {
   const settings = path.join(dir, "settings.json");
   fs.writeFileSync(settings, JSON.stringify({ model: "opus", ...(statusLine ? { statusLine } : {}) }));
   const links = path.join(dir, "links");
-  new StatusLinkFiles(links).write(SESSION, URL1);
+  new StatusLinkFiles(links).write(SESSION, { url: URL1 });
   return { dir, paths: { settings, saved: path.join(dir, "statusline-aaaaaaaaaaaa.json"), links } };
 }
 
@@ -194,20 +168,6 @@ test("`ccc statusline` runs without the proxy and prints nothing for an unknown 
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, "");
-});
-
-test("a legacy proxy supplies only the bare URL without a proxy launch ID", () => {
-  const home = tmp();
-  const dir = path.join(home, ".claude-code-infinite", "statusline");
-  new StatusLinkFiles(dir).write(SESSION, URL1, 9200000);
-  const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home,
-    CCC_STATUSLINE_LINK: "url" };
-  delete env.CCC_STATUSLINE_RUN_ID;
-  const result = spawnSync(process.execPath, [CLI, "statusline"], {
-    input: JSON.stringify({ session_id: SESSION }), encoding: "utf8", env,
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, URL1);
 });
 
 test("newest-tree lookups run in the background long enough for the slow sessions query", async () => {
@@ -283,9 +243,9 @@ test("the proxy refreshes per request only for a status line that shows the link
 test("a link file another process pruned is written again on the next refresh", () => {
   const dir = tmp();
   const files = new StatusLinkFiles(dir);
-  files.write(SESSION, URL1);
+  files.write(SESSION, { url: URL1 });
   fs.unlinkSync(path.join(dir, `${SESSION}.url`));
-  files.write(SESSION, URL1);
+  files.write(SESSION, { url: URL1 });
   assert.equal(readStatusLink(SESSION, dir), URL1);
 });
 
@@ -318,9 +278,9 @@ test("a newer link is written again after another process wrote an older one", (
   const dir = tmp();
   const a = new StatusLinkFiles(dir);
   const b = new StatusLinkFiles(dir);
-  b.write(SESSION, URL2);
-  a.write(SESSION, URL1);
-  b.write(SESSION, URL2);
+  b.write(SESSION, { url: URL2 });
+  a.write(SESSION, { url: URL1 });
+  b.write(SESSION, { url: URL2 });
   assert.equal(readStatusLink(SESSION, dir), URL2);
 });
 

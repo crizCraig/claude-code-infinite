@@ -2,12 +2,11 @@
  * The session's newest MemTree link, cached on disk for Claude Code's status line.
  *
  * The proxy publishes the URL in `<session id>.url` and a display record in
- * `<session id>.json`. The renderer checks the launch ID, session and URL before
+ * `<session id>.json`. The renderer checks the record against the published URL before
  * displaying the optional count. Both files are written by rename.
  */
-import { randomUUID } from "node:crypto";
-import { sourceTokens } from "./tree-tokens.js";
 import fs from "node:fs";
+import { treeLink, type TreeLink } from "./tree-tokens.js";
 import path from "node:path";
 import { getConfigDir } from "./config.js";
 
@@ -23,26 +22,20 @@ export function statusLinkDir(): string {
   return path.join(getConfigDir(), STATUS_LINK_DIR);
 }
 
-export interface StatusLink {
-  url: string;
-  sourceTokens?: number;
+/** A legacy .url or a mismatched record still renders the published URL. */
+export function readStatusPage(sessionId: unknown, dir = statusLinkDir()): TreeLink | undefined {
+  const url = readStatusLink(sessionId, dir);
+  return url ? readRecord(sessionId, dir, url) ?? { url } : undefined;
 }
 
-/** Only the renderer consumes the display record. The bare URL is authoritative. */
-export function readStatusPage(sessionId: unknown, dir = statusLinkDir(), runId?: string): StatusLink | undefined {
-  const url = readStatusLink(sessionId, dir);
-  if (!url) return undefined;
-  if (runId) {
-    try {
-      const record = JSON.parse(fs.readFileSync(path.join(dir, `${sessionId}.json`), "utf8"));
-      if (record.runId === runId && record.sessionId === sessionId && record.url === url) {
-        return { url, sourceTokens: sourceTokens(record.sourceTokens) };
-      }
-    } catch {
-      // Old proxies and pruned records have only the URL.
-    }
+function readRecord(sessionId: unknown, dir: string, url: string): TreeLink | undefined {
+  try {
+    const record = JSON.parse(fs.readFileSync(path.join(dir, `${sessionId}.json`), "utf8"));
+    if (record?.url === url) return treeLink(record);
+  } catch {
+    // Older versions publish only the URL.
   }
-  return { url };
+  return undefined;
 }
 
 /** The cached link for `sessionId`, or undefined. Never throws. */
@@ -91,56 +84,32 @@ export function recentlyRenderedLink(sessionId: string, since: number, dir: stri
 }
 
 export class StatusLinkFiles {
-  readonly runId = randomUUID();
-  private readonly written = new Map<string, StatusLink>();
+  private readonly written = new Map<string, string>();
   private writes = 0;
 
   constructor(readonly dir: string = statusLinkDir(), private readonly maxFiles = MAX_FILES) {}
 
-  /** Record `url` as the session's link; writes only when it changed. Never throws. */
-  write(sessionId: string | undefined, url: string | undefined, sourceTokens?: number, publishRecord = true): void {
-    if (!sessionId || !SESSION_ID.test(sessionId) || !url || !/^https?:\/\/\S+$/.test(url)) return;
-    // Unchanged and still on disk as written (another ccc process may have pruned it, or
-    // written an older link for the same resumed session).
-    const previous = this.written.get(sessionId);
-    const writeUrl = previous?.url !== url || readStatusLink(sessionId, this.dir) !== url;
-    if (!writeUrl && (!publishRecord || previous?.sourceTokens === sourceTokens)) return;
+  /** Keep the legacy URL's write and prune schedule, and publish its whole display record. */
+  write(sessionId: string | undefined, page: TreeLink): void {
+    if (!sessionId || !SESSION_ID.test(sessionId) || !/^https?:\/\/\S+$/.test(page.url)) return;
+    const { url } = page;
+    const sameUrl = this.written.get(sessionId) === url && readStatusLink(sessionId, this.dir) === url;
     try {
-      const page = { url, sourceTokens };
-      if (writeUrl) {
-        fs.mkdirSync(this.dir, { recursive: true });
-        writeAtomic(path.join(this.dir, `${sessionId}${STATUS_LINK_SUFFIX}`), `${url}\n`);
-        this.remember(sessionId, page);
-        if (++this.writes % PRUNE_EVERY_WRITES === 1) this.prune();
-      } else if (previous) {
-        previous.sourceTokens = sourceTokens;
+      const record = sameUrl && readRecord(sessionId, this.dir, url);
+      if (record && record.size === page.size) return;
+      if (!sameUrl) fs.mkdirSync(this.dir, { recursive: true });
+      try {
+        writeAtomic(path.join(this.dir, `${sessionId}.json`), JSON.stringify(treeLink(page)));
+      } catch {
+        // Still publish the legacy URL when the display record is unwritable.
       }
-      if (this.written.has(sessionId)) this.writeRecord(sessionId, page);
+      if (sameUrl) return;
+      writeAtomic(path.join(this.dir, `${sessionId}${STATUS_LINK_SUFFIX}`), `${url}\n`);
+      this.remember(sessionId, url);
+      if (++this.writes % PRUNE_EVERY_WRITES === 1) this.prune();
     } catch {
       // A missed status-line link is never an error.
     }
-  }
-
-  /** The last link published by this launch, for its interactive exit hint. */
-  published(sessionId: string | undefined): StatusLink | undefined {
-    return sessionId === undefined ? undefined : this.written.get(sessionId);
-  }
-
-  /** Withdraw the count without repairing, replacing or pruning the URL. */
-  clearCount(sessionId: string): void {
-    const previous = this.written.get(sessionId);
-    const url = previous?.url ?? readStatusLink(sessionId, this.dir);
-    if (previous) delete previous.sourceTokens;
-    if (!url) return;
-    try {
-      this.writeRecord(sessionId, { url });
-    } catch {
-      // A missed status-line update is never an error.
-    }
-  }
-
-  private writeRecord(sessionId: string, page: StatusLink): void {
-    writeAtomic(path.join(this.dir, `${sessionId}.json`), JSON.stringify({ runId: this.runId, sessionId, ...page }));
   }
 
   /** Remove the session's link (a stale one with nothing to replace it). Never throws. */
@@ -157,9 +126,9 @@ export class StatusLinkFiles {
     }
   }
 
-  private remember(sessionId: string, page: StatusLink): void {
+  private remember(sessionId: string, url: string): void {
     this.written.delete(sessionId);
-    this.written.set(sessionId, page);
+    this.written.set(sessionId, url);
     while (this.written.size > this.maxFiles) this.written.delete(this.written.keys().next().value!);
   }
 

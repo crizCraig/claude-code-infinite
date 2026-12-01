@@ -14,8 +14,7 @@
  * goes to stderr.
  */
 import { CLIENT_NAME, CLIENT_VERSION } from "./memtree.js";
-import { sourceTokens } from "./tree-tokens.js";
-import { SESSION_ID, validatedTreeUrl } from "./memtree-newest.js";
+import { SESSION_ID, latestTreeLink } from "./memtree-newest.js";
 /** The whole lookup, every page included, gives up after this long. */
 export const LINK_TIMEOUT_MS = 5_000;
 export const LINK_EXIT = { ok: 0, error: 1, usage: 2, noTree: 3 };
@@ -132,18 +131,16 @@ function linkFromItem(item) {
     const tree = item.latest_tree;
     if (!tree)
         return { kind: "none", reason: "no-tree" };
-    const raw = typeof tree.links?.url === "string" ? tree.links.url : undefined;
-    const url = raw ? validatedTreeUrl(raw) : undefined;
-    if (!url)
+    const page = latestTreeLink(tree);
+    if (!page)
         return { kind: "error", message: "the server sent no usable tree URL" };
-    const tokens = sourceTokens(tree.source_tokens);
     const ref = typeof tree.ref === "string" && tree.ref ? tree.ref : tree.request_id;
     return {
         kind: "found",
         link: {
             session_id: String(item.session_id),
-            url,
-            ...(tokens !== undefined && { source_tokens: tokens }),
+            url: page.url,
+            source_tokens: page.size,
             tree: typeof ref === "string" ? ref : "",
             updated_at: typeof item.last_at === "string" ? item.last_at : null,
         },

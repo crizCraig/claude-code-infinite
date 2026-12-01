@@ -12,6 +12,7 @@
  * typically repeats on every request, so an unthrottled notice would spam
  * every turn.
  */
+import { type TreeLink } from "./tree-tokens.js";
 /**
  * Re-show interval. Long enough that a busy session sees it a couple of times
  * an hour at most; short enough that someone who keeps working uncompressed
@@ -42,9 +43,8 @@ export declare function pausedCompactionText(detail: string, styleUrl: (url: str
  * The notice lines. URLs sit alone on indented lines (bare, so the terminal's
  * linkifier gets a clean link); the hook renderer styles only the text lines.
  */
-export declare function paymentNoticeText(detail: string, memtreeUrl?: string, options?: {
+export declare function paymentNoticeText(detail: string, page?: TreeLink, options?: {
     overBudget?: boolean;
-    sourceTokens?: number;
 }): string;
 /**
  * The checkout link in a 402 detail (the server's payment prompt carries a

@@ -16,8 +16,8 @@
  * amplify identical HTTP calls, and budget-changing inputs never reuse a
  * stale compression result.
  */
-import { sourceTokens } from "./tree-tokens.js";
 import { createHash } from "node:crypto";
+import { treeLink } from "./tree-tokens.js";
 import { prepareFinalMessages, readFinalReply } from "./final-index.js";
 import { createRequire } from "node:module";
 import { usageDashboardUrl } from "./usage-link.js";
@@ -199,7 +199,7 @@ export function indexLagEvidence(result) {
     if (indexBehind(result))
         return true;
     return !didMemtreeCompress(result) && !(cachedPromptTokenCount(result) ?? 0) &&
-        typeof result.memtreeUrl === "string" && result.memtreeUrl.length > 0;
+        !!result.memtreePage?.url;
 }
 /** The server's `memory_ready_in_seconds`, when it is a positive number. */
 export function memoryReadySeconds(result) {
@@ -1064,7 +1064,6 @@ export class MemtreeClient {
             compressionTargetTokens: meta?.compressionTargetTokens,
             compressionThresholdTokens: meta?.compressionThresholdTokens,
             prepare: meta?.prepare,
-            onTreeSize: meta?.onTreeSize,
             clientInputTokens: meta?.clientInputTokens,
             clientInputTokensExact: meta?.clientInputTokensExact,
             messageUsage: meta?.messageUsage,
@@ -1737,7 +1736,7 @@ export class MemtreeClient {
                 throw Object.assign(new Error(`context_memory ${response.status}: ${text.slice(0, 300)}`), { status: response.status,
                     indexWaitSeconds: indexWaitFrom413(response.status, text, response.headers.get("retry-after"), Date.now(), response.headers.get("x-polychat-index-pending")) });
             }
-            const json = (await response.json());
+            const { memtreeUrl: bodyUrl, ...json } = await response.json();
             if (unconfirmed && !ImageRefs.resolvedBy(json)) {
                 // No proof the server put the images back: its result may hold references.
                 this.imageRefs.disable();
@@ -1760,16 +1759,17 @@ export class MemtreeClient {
             // body byte; absent on servers that predate the view.
             const memtreeUrl = response.headers.get("x-polychat-memtree-url") ?? undefined;
             const memtreeIndex = response.headers.get("x-polychat-memtree-index") ?? undefined;
-            const rawTokens = response.headers.get("x-polychat-memtree-source-tokens");
-            const tokens = rawTokens && /^\d+$/.test(rawTokens) ? sourceTokens(Number(rawTokens)) : undefined;
-            if (memtreeUrl && memtreeIndex)
-                opts.onTreeSize?.(memtreeUrl, tokens);
+            const rawSize = response.headers.get("x-polychat-memtree-source-tokens");
+            const size = rawSize && /^\d+$/.test(rawSize) ? Number(rawSize) : undefined;
+            const memtreePage = memtreeUrl ? treeLink({ url: memtreeUrl, size })
+                : typeof bodyUrl === "string" && bodyUrl ? { url: bodyUrl } : undefined;
             this.unpaidDetail = null; // a success proves the key is paid (again)
             ok = true;
             if (!opts.indexOnly)
                 this.compressSuccessAt = Date.now();
             diagnostics = {
-                ...(memtreeUrl ? { memtreeUrl } : {}),
+                ...(memtreeUrl && { memtreeUrl }),
+                ...(memtreePage?.size !== undefined && { memtreePage }),
                 ...(memtreeIndex ? { memtreeIndex } : {}),
                 ...(modelBudgetTokens(json) !== undefined
                     ? { modelBudgetTokens: modelBudgetTokens(json) }
@@ -1789,7 +1789,7 @@ export class MemtreeClient {
             return {
                 ...json,
                 clientLatencyMs,
-                ...(memtreeUrl ? { memtreeUrl } : {}),
+                memtreePage,
                 ...(memtreeIndex ? { memtreeIndex } : {}),
             };
         }

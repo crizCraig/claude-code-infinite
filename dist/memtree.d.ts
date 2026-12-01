@@ -16,6 +16,7 @@
  * amplify identical HTTP calls, and budget-changing inputs never reuse a
  * stale compression result.
  */
+import { type TreeLink } from "./tree-tokens.js";
 import { type FinalReplyReader } from "./final-index.js";
 import type { MessageTimes, MessageUsage } from "./transcript-usage.js";
 import type { RequestLogSink } from "./reqlog.js";
@@ -92,8 +93,6 @@ export interface MemtreeOptions {
  * Without `model` the server can only apply its static 50k fallback.
  */
 export interface CompressRequestMeta {
-    /** Called only on a live server response, before the compression result is cached. */
-    onTreeSize?: (url: string, tokens?: number) => void;
     model?: string;
     tools?: unknown[];
     /**
@@ -203,7 +202,7 @@ export interface CompressResult {
      * The per-request MemTree page (`X-Polychat-Memtree-Url`), when the server
      * sent one. `.json` on the same path is the machine-readable tree.
      */
-    memtreeUrl?: string;
+    memtreePage?: TreeLink;
     /**
      * The completed index this turn was compressed against
      * (`X-Polychat-Memtree-Index`); absent on index-only acks and servers that

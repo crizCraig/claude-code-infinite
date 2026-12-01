@@ -956,7 +956,9 @@ test("finder follow-ups preserve pinned tree references and fall back for older 
     const ref = suffix ? `${request_id}${suffix}` : undefined;
     const target = ref ?? request_id;
     const identity = { request_id, ...(ref ? { ref } : {}) };
-    const sessions = formatSessions({ sessions: [{ id: "session", latest_tree: identity }] }, {});
+    const sessions = formatSessions({ sessions: [{ id: "session", latest_tree: { ...identity,
+      links: { url: `https://example/m/${target}` }, source_tokens: 9200000 } }] }, {});
+    assert.ok(sessions.includes(`(9.2M · https://example/m/${target})`));
     assert.ok(sessions.includes(`read_node {"tree": "${target}", "id": 0}`));
     assert.ok(sessions.includes(`search {"tree": "${target}", "query":`));
     const hit = { id: "session", tree: identity, range: { block: 0, start: 1, end: 2 } };
