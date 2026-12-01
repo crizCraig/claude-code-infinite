@@ -5,29 +5,7 @@
 
 ### Features
 
-* show tree source tokens beside MemTree links ([94f5f77](https://github.com/crizCraig/claude-code-infinite/commit/94f5f778de8d90acf9eee5ed4a65bf47e5127ea2))
-* show tree source tokens beside MemTree links ([5f44f29](https://github.com/crizCraig/claude-code-infinite/commit/5f44f2995a30292695d4cdceeeb3cf951dde07ff))
-* tree link shows just the size (9.2M), no 'tokens' label ([1901b39](https://github.com/crizCraig/claude-code-infinite/commit/1901b39b9063d9673635c393699c95c1a6401d09))
-
-
-### Bug Fixes
-
-* clear denied tree links and avoid per-request status file checks ([a6dd5bf](https://github.com/crizCraig/claude-code-infinite/commit/a6dd5bfc1354c601fe3df05e4e601a937356f326))
-* isolate tree link caches and publish counts only on change ([57f8969](https://github.com/crizCraig/claude-code-infinite/commit/57f8969058ba78527627c96c35eaf0b9b15e7f21))
-* keep shared tree links compatible and scope cached counts ([d6ba328](https://github.com/crizCraig/claude-code-infinite/commit/d6ba3283cfc32e96470ca6b12321185dff69f70b))
-* preserve MemTree URLs across lookup races and legacy adapters ([b1ccfdf](https://github.com/crizCraig/claude-code-infinite/commit/b1ccfdf0e592cea683611d571fd83910e239b22c))
-* scope tree size displays to live proxy responses ([0f0d364](https://github.com/crizCraig/claude-code-infinite/commit/0f0d364090e2d5715076618e779f968f20f28a7c))
-* show stable session sizes and preserve existing link outputs ([6f6f62d](https://github.com/crizCraig/claude-code-infinite/commit/6f6f62d8b3c8e82ea6f40b8d7ebec4d313ced722))
-
-
-### Performance
-
-* keep token formatting off the status line's cold-start budget ([9b1be90](https://github.com/crizCraig/claude-code-infinite/commit/9b1be9063fadba69cee88865961ff6261185428f))
-
-
-### Code Refactoring
-
-* keep each MemTree size with its page URL ([e113019](https://github.com/crizCraig/claude-code-infinite/commit/e113019ae59dcd021a4ed7a2a0ac4b05ea13ad3c))
+* MemTree links show the tree's size next to them, e.g. `🌿 tree · 9.2M` in the status line and `9.2M · <link>` on the per-reply, session-start, `/memtree-view` and exit links. The size comes with its link from the same server response; links and their timing are otherwise unchanged. Needs a MemTree server that sends sizes; older servers show the link alone. ([#99](https://github.com/crizCraig/claude-code-infinite/pull/99))
 
 ## [1.0.39](https://github.com/crizCraig/claude-code-infinite/compare/v1.0.38...v1.0.39) (2026-11-26)
 
