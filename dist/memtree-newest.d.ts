@@ -20,7 +20,7 @@
  *
  * Never blocks a request: `peek` answers from the cache and refreshes in the
  * background; `settle` waits a bounded time, for hooks that can afford it.
- * Transient failures can fall back to the source page. Access denials clear it.
+ * Every failure reads as "unknown" and callers fall back to the source page.
  */
 /** Seconds-scale freshness: trees complete every few turns, a link may lag one. */
 export declare const NEWEST_TREE_TTL_MS = 60000;
@@ -38,12 +38,9 @@ export declare const NEWEST_TREE_FETCH_TIMEOUT_MS = 30000;
 /** Most `/memtree/current` waits: an MCP tool call can afford a typical lookup. */
 export declare const NEWEST_TREE_CURRENT_WAIT_MS = 10000;
 export declare const SESSION_ID: RegExp;
-/** Explicit access refusals invalidate displayed links, even with a previously valid key. */
-export declare function linkAccessDenied(status: number): boolean;
 export interface NewestTree {
     /** The server-selected page, including its pinned namespace and source. */
     url: string;
-    sourceTokens?: number;
     /** What makes the link news: the pinned tree ref. */
     key: string;
     /**
@@ -53,6 +50,11 @@ export interface NewestTree {
      */
     sessionUrl?: string;
 }
+/** Page lookups can also report a refusal in an error body. */
+export declare function treeLookupRefused(response: {
+    status: number;
+    body: Buffer;
+}): boolean;
 /** GET a polychat path with the user's key (MemtreeClient.fetchMemTree). */
 export type NewestTreeFetch = (pathAndQuery: string, signal: AbortSignal) => Promise<{
     status: number;
@@ -63,6 +65,7 @@ export interface NewestTreeAnswer {
     tree?: NewestTree;
     answered: boolean;
 }
+type TreeListener = (sessionId: string, tree: NewestTree, tokens?: number | null) => void;
 export declare class NewestTreeLookup {
     private readonly fetchPath;
     private readonly now;
@@ -79,20 +82,17 @@ export declare class NewestTreeLookup {
     private readonly noTreeListeners;
     constructor(fetchPath: NewestTreeFetch, now?: () => number, ttlMs?: number, fetchTimeoutMs?: number);
     /** Call `listener` whenever a lookup answers with a session's tree (the status line). */
-    onTree(listener: (sessionId: string, tree: NewestTree) => void): void;
+    onTree(listener: TreeListener): void;
     /** Call `listener` when a lookup first names a session's stable link (the status line). */
     onSessionLink(listener: (sessionId: string, url: string) => void): void;
     /** The session's stable link, once any lookup named it (even before its first tree). */
     sessionUrl(sessionId: string | undefined): string | undefined;
-    /** Call `listener` when the server reports no tree or refuses access to this session. */
-    onNoTree(listener: (sessionId: string, denied: boolean) => void): void;
+    /** Clear the size on absence or refusal. Only an accepted absence changes the URL fallback. */
+    onNoTree(listener: (sessionId: string, clearSizeOnly: boolean) => void): void;
     private notifyAnswered;
-    /** A refused session cannot fall back to a previously published link. */
-    denied(sessionId: string): boolean;
-    deny(sessionId: string): void;
     /** Whether the server has answered for this session (a tree or its absence). */
     answered(sessionId: string): boolean;
-    /** Read the last answer without starting a refresh (stable status-line links). */
+    /** Read the pinned tree behind a stable link without triggering another lookup. */
     cached(sessionId: string): NewestTree | undefined;
     /** The cached answer, refreshing in the background when stale. Never waits. */
     peek(sessionId: string | undefined): NewestTree | undefined;
@@ -113,7 +113,7 @@ export declare class NewestTreeLookup {
     invalidate(sessionId: string): void;
     private refresh;
     private fetch;
-    /** All pages share one deadline. Transient failures retain the last known answer. */
+    /** All pages share one deadline; failures retain the last known answer. */
     private ask;
     private rememberSessionUrl;
     private remember;
@@ -128,4 +128,5 @@ export declare function newestTreeFrom(body: unknown, sessionId: string): Newest
 export declare function sessionUrlFrom(item: unknown): string | undefined;
 /** Preserve the server-selected reference; shortening it can select another tree. */
 export declare function validatedTreeUrl(serverUrl: string): string | undefined;
+export {};
 //# sourceMappingURL=memtree-newest.d.ts.map

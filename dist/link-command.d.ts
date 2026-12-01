@@ -17,7 +17,6 @@ export interface LinkDeps {
     stdout: (text: string) => void;
     stderr: (text: string) => void;
     timeoutMs?: number;
-    onAccessDenied?: (sessionId: string) => void;
 }
 export interface SessionLink {
     session_id: string;
@@ -47,6 +46,6 @@ export declare function parseLinkArgs(argv: readonly string[]): {
     error: string;
 };
 /** Pages through the owner's sessions matching the id, under one deadline. */
-export declare function findSessionLink(sessionId: string, deps: Pick<LinkDeps, "fetch" | "baseUrl" | "apiKey" | "timeoutMs" | "onAccessDenied">): Promise<Lookup>;
+export declare function findSessionLink(sessionId: string, deps: Pick<LinkDeps, "fetch" | "baseUrl" | "apiKey" | "timeoutMs">): Promise<Lookup>;
 export {};
 //# sourceMappingURL=link-command.d.ts.map

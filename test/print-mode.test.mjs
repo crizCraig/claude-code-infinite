@@ -152,7 +152,7 @@ test("ccc -p: stdout is exactly Claude's output, and the memtree tools are regis
   assert.doesNotMatch(stderr, /\x1b\[/);
 });
 
-test("status-link files and refreshes work with manual snippets and --bare", async t => {
+test("status-link files and refreshes match v1.0.38, including manual snippets and --bare", async t => {
   let modelCalls = 0;
   let treeLookups = 0;
   const sessionUrl = "https://example.org/m/sessions/session-1";
@@ -198,7 +198,7 @@ test("status-link files and refreshes work with manual snippets and --bare", asy
     ${messagesScript}
   `;
   const readLinkScript = (wait) => `
-    const linkFile = process.env.CCC_STATUSLINE_DIR + "/session-1.url";
+    const linkFile = (process.env.HOME || process.env.USERPROFILE) + "/.claude-code-infinite/statusline/session-1.url";
     ${wait ? `for (let i = 0; i < 100 && !fs.existsSync(linkFile); i++) {
       await new Promise(resolve => setTimeout(resolve, 20));
     }` : ""}
@@ -209,7 +209,7 @@ test("status-link files and refreshes work with manual snippets and --bare", asy
   const configured = { type: "command", command: "ccc statusline" };
   const readmeInline = {
     type: "command",
-    command: 'link=$(cat "$CCC_STATUSLINE_DIR"/"$(echo "$input" | jq -r .session_id)".url 2>/dev/null); [ -n "$link" ] && printf "%s" "$link"',
+    command: 'link=$(cat ~/.claude-code-infinite/statusline/"$(echo "$input" | jq -r .session_id)".url 2>/dev/null); [ -n "$link" ] && printf "%s" "$link"',
   };
   const manualScript = { type: "command", command: "bash ~/.claude/statusline.sh" };
   for (const {
@@ -241,7 +241,7 @@ test("status-link files and refreshes work with manual snippets and --bare", asy
   }
 });
 
-async function seedSessionLink(t) {
+test("a restarted proxy shows only counts received in its own session", async t => {
   const lookup = { status: 503, sessions: [] };
   const url = "https://example.org/m/ea18af90658b";
   const server = http.createServer((req, res) => {
@@ -270,6 +270,9 @@ async function seedSessionLink(t) {
       return fetch(url, { method: "POST", headers: { "content-type": "application/json",
         "x-claude-code-session-id": "session-1" }, body: JSON.stringify(body) });
     }
+    const render = () => execFileSync(process.execPath, [${JSON.stringify(CLI)}, "statusline"],
+      { input: '{"session_id":"session-1"}', encoding: "utf8" });
+    console.log("before lookup", render());
     const resume = await post(hook, { hook_event_name: "SessionStart", session_id: "session-1", source: "resume" });
     console.log("resume", await resume.text());
     if (process.env.SEED_TREE === "1") {
@@ -278,90 +281,35 @@ async function seedSessionLink(t) {
         messages: [{ role: "user", content: "first" }, { role: "assistant", content: "answer" },
           { role: "user", content: "again" }] });
     }
-    console.log("rendered", execFileSync(process.execPath, [${JSON.stringify(CLI)}, "statusline"],
-      { input: '{"session_id":"session-1"}', encoding: "utf8" }));
+    console.log("rendered", render());
   ` });
   t.after(() => fs.rmSync(fixture.home, { recursive: true, force: true }));
-  const run = async (key, baseUrl = origin, seed = false) => {
-    const configFile = path.join(fixture.home, ".claude-code-infinite", "config.json");
-    const config = JSON.parse(fs.readFileSync(configFile));
-    config.localPolychatApiKey = "sk-" + key.repeat(32);
-    fs.writeFileSync(configFile, JSON.stringify(config));
-    const { code, stdout, stderr } = await runCcc([], { CCC_LOCAL_BASE_URL: baseUrl,
+  const run = async (seed = false) => {
+    const { code, stdout, stderr } = await runCcc([], { CCC_LOCAL_BASE_URL: origin,
       CCC_ANTHROPIC_UPSTREAM: origin, CCC_HTTPS_PROXY_MODE: "0", CCC_MEMTREE_MCP: "0",
       CCC_STATUSLINE_AUTO: "0", CCC_STATUSLINE_LINK: "url", SEED_TREE: seed ? "1" : "0" },
       fixture, ["--import", "data:text/javascript,process.stdin.isTTY=process.stdout.isTTY=true"]);
     assert.equal(code, 0, stderr);
     return stripAnsi(stdout + stderr);
   };
-  assert.ok((await run("a", origin, true)).includes(`rendered 9.2M · ${url}`));
-  const configDir = path.join(fixture.home, ".claude-code-infinite");
-  const shared = path.join(configDir, "statusline", "session-1");
-  return { configDir, shared, url, lookup, origin, run };
-}
-
-test("resuming the same session: confirmed deleted tree", async t => {
-  const { configDir, shared, url, lookup, run } = await seedSessionLink(t);
-  const offline = await run("a");
-  assert.match(offline, /resume .*9\.2M/);
-  assert.ok(offline.includes(`rendered 9.2M · ${url}`));
-  assert.ok(offline.includes(`🌿 MemTree · 9.2M · ${url}`));
-  lookup.status = 200;
-  const deleted = await run("a");
-  assert.doesNotMatch(deleted, /9\.2M/);
-  assert.ok(deleted.includes(`rendered ${url}`), "main's URL fallback");
-  assert.equal(JSON.parse(fs.readFileSync(shared + ".json")).sourceTokens, undefined);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(configDir, "memtree-links.json")))["session-1"].sourceTokens, undefined);
-  lookup.status = 503;
-  assert.doesNotMatch(await run("a"), /9\.2M/, "stays cleared after an offline restart");
-});
-
-for (const status of [401, 403]) {
-  test(`a resumed session drops its cached link after HTTP ${status}`, async t => {
-    const { configDir, shared, url, lookup, run } = await seedSessionLink(t);
-    lookup.status = status;
-    const denied = await run("a");
-    assert.ok(!denied.includes(url), denied);
-    assert.doesNotMatch(denied, /9\.2M/);
-    for (const suffix of [".url", ".json"]) assert.equal(fs.existsSync(shared + suffix), false);
-    const stored = JSON.parse(fs.readFileSync(path.join(configDir, "memtree-links.json")));
-    assert.equal(stored["session-1"], undefined);
-    lookup.status = 503;
-    assert.ok(!(await run("a")).includes(url), "an offline restart cannot revive the link");
-  });
-}
-
-test("a denied ccc link lookup clears the session's persisted link", async t => {
-  const { configDir, shared, url, run } = await seedSessionLink(t);
-  const home = path.dirname(configDir);
-  const refused = "data:text/javascript,globalThis.fetch=async()=>new Response(null,{status:403})";
-  await assert.rejects(promisify(execFile)(process.execPath, ["--import", refused, CLI, "local", "link", "session-1"], {
-    env: { ...process.env, HOME: home, USERPROFILE: home },
-  }), err => err.code === 1 && /HTTP 403/.test(err.stderr));
-  assert.equal(fs.existsSync(shared + ".url"), false);
-  assert.ok(!(await run("a")).includes(url));
-});
-
-test("resuming the same session: shared files across accounts", async t => {
-  const { shared, url, lookup, origin, run } = await seedSessionLink(t);
-  assert.equal(fs.readFileSync(shared + ".url", "utf8"), url + "\n", "the original snippet's path");
-  const record = JSON.parse(fs.readFileSync(shared + ".json"));
-  assert.match(record.fingerprint, /^[a-f0-9]{64}$/);
-  for (const [key, backend] of [["b", origin], ["a", origin + "/other"]]) {
-    const output = await run(key, backend);
-    assert.doesNotMatch(output, /9\.2M/);
-    assert.ok(output.includes(`rendered ${url}`), "main's shared URL with no matching count");
-  }
-
-  const nextUrl = "https://example.org/m/b123";
+  assert.ok((await run(true)).includes(`rendered 9.2M · ${url}`));
+  const store = path.join(fixture.home, ".claude-code-infinite", "memtree-links.json");
+  const links = JSON.parse(fs.readFileSync(store));
+  assert.equal(links["session-1"].sourceTokens, undefined);
+  // An older build may have left a count in the resume store.
+  links["session-1"].sourceTokens = 9200000;
+  fs.writeFileSync(store, JSON.stringify(links));
+  const offline = await run();
+  assert.doesNotMatch(offline, /9\.2M/);
+  assert.ok(offline.includes(`rendered ${url}`));
   lookup.status = 200;
   lookup.sessions = [{ session_id: "session-1", latest_tree: {
-    request_id: "b123", source_tokens: 12000, links: { url: nextUrl },
+    request_id: "ea18af90658b", source_tokens: 12000, links: { url },
   } }];
-  const next = await run("b", origin);
-  assert.ok(next.includes(`rendered 12k · ${nextUrl}`));
-  assert.equal(fs.readFileSync(shared + ".url", "utf8"), nextUrl + "\n", "old snippets see account B");
-  assert.notEqual(JSON.parse(fs.readFileSync(shared + ".json")).fingerprint, record.fingerprint);
+  const online = await run();
+  assert.ok(online.includes(`before lookup ${url}`));
+  assert.ok(online.includes(`rendered 12k · ${url}`));
+  assert.ok(online.includes(`🌿 MemTree · 12k · ${url}`));
 });
 
 test("Windows reports a skipped wrapper once on interactive stderr and stays quiet about it in print mode", {

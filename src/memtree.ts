@@ -133,6 +133,8 @@ export interface MemtreeOptions {
  * Without `model` the server can only apply its static 50k fallback.
  */
 export interface CompressRequestMeta {
+  /** Called only on a live server response, before the compression result is cached. */
+  onTreeSize?: (url: string, tokens?: number) => void;
   model?: string;
   tools?: unknown[];
   /**
@@ -250,7 +252,6 @@ export interface CompressResult {
    * predate it. A new value means a new index finished and is now in use.
    */
   memtreeIndex?: string;
-  sourceTokens?: number;
   /**
    * Proposed server field: true when messages in this request are not yet in
    * the tree it answered from and an indexing job will cover them. Absent on
@@ -1371,6 +1372,7 @@ export class MemtreeClient {
       compressionTargetTokens: meta?.compressionTargetTokens,
       compressionThresholdTokens: meta?.compressionThresholdTokens,
       prepare: meta?.prepare,
+      onTreeSize: meta?.onTreeSize,
       clientInputTokens: meta?.clientInputTokens,
       clientInputTokensExact: meta?.clientInputTokensExact,
       messageUsage: meta?.messageUsage,
@@ -1943,6 +1945,7 @@ export class MemtreeClient {
       compressionTargetTokens?: number;
       compressionThresholdTokens?: number;
       prepare?: boolean;
+      onTreeSize?: CompressRequestMeta["onTreeSize"];
       clientInputTokens?: number;
       clientInputTokensExact?: boolean;
       messageUsage?: MessageUsage;
@@ -2156,6 +2159,7 @@ export class MemtreeClient {
         response.headers.get("x-polychat-memtree-index") ?? undefined;
       const rawTokens = response.headers.get("x-polychat-memtree-source-tokens");
       const tokens = rawTokens && /^\d+$/.test(rawTokens) ? sourceTokens(Number(rawTokens)) : undefined;
+      if (memtreeUrl && memtreeIndex) opts.onTreeSize?.(memtreeUrl, tokens);
       this.unpaidDetail = null; // a success proves the key is paid (again)
       ok = true;
       if (!opts.indexOnly) this.compressSuccessAt = Date.now();
@@ -2185,7 +2189,6 @@ export class MemtreeClient {
       return {
         ...json,
         clientLatencyMs,
-        ...(tokens !== undefined && { sourceTokens: tokens }),
         ...(memtreeUrl ? { memtreeUrl } : {}),
         ...(memtreeIndex ? { memtreeIndex } : {}),
       };

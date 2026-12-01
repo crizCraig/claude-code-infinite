@@ -47,7 +47,7 @@ export function statuslinePaths(env = process.env) {
     // One saved original per settings file, however it is reached (aliases, symlinks).
     const resolved = resolvedPath(settings);
     const key = createHash("sha256").update(resolved).digest("hex").slice(0, 12);
-    return { settings, links: env.CCC_STATUSLINE_DIR, saved: path.join(getConfigDir(), `statusline-${key}.json`) };
+    return { settings, saved: path.join(getConfigDir(), `statusline-${key}.json`) };
 }
 /** Render the status line or manage its installation. */
 export async function statuslineMain(args, paths = statuslinePaths(), out = writeStdout) {
@@ -80,14 +80,14 @@ async function statuslineOutput(input, paths, env) {
         return { text: "", sessionId };
     const wrapped = savedStatusLine(savedFile(paths));
     const base = wrapped ? await runWrapped(wrapped.command, input) : "";
-    const page = readStatusPage(sessionId, paths.links, env.CCC_STATUSLINE_FINGERPRINT);
+    const page = readStatusPage(sessionId, paths.links, env.CCC_STATUSLINE_RUN_ID);
     const url = page?.url;
     const segment = formatLink(page, env);
     return { sessionId, url, text: base && segment ? `${base}${STATUSLINE_SEPARATOR}${segment}` : base || segment };
 }
 /** ` 🌿 tree` linked to the session's page, or the URL; "" with no cached link. */
-export function linkSegment(sessionId, env = process.env, dir = env.CCC_STATUSLINE_DIR) {
-    return formatLink(readStatusPage(sessionId, dir, env.CCC_STATUSLINE_FINGERPRINT), env);
+export function linkSegment(sessionId, env = process.env, dir) {
+    return formatLink(readStatusPage(sessionId, dir, env.CCC_STATUSLINE_RUN_ID), env);
 }
 function formatLink(page, env) {
     if (!page)
@@ -389,8 +389,7 @@ export function statusLineWantsLink(settingsFile = statuslinePaths().settings) {
     const command = (readJson(settingsFile)
         ?.statusLine)?.command;
     return typeof command === "string" &&
-        (CCC_STATUSLINE.test(command) || command.includes(".claude-code-infinite/statusline") ||
-            command.includes("CCC_STATUSLINE_DIR"));
+        (CCC_STATUSLINE.test(command) || command.includes(".claude-code-infinite/statusline"));
 }
 function writeStdout(text) {
     return new Promise((resolve, reject) => process.stdout.write(text, err => err ? reject(err) : resolve()));

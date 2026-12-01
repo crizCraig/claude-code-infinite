@@ -350,7 +350,6 @@ export interface RunningProxy {
  * index until the request's own tree is built, so it is safe to link at once.
  */
 interface MemtreePage {
-    sourceTokens?: number;
     sessionId?: string;
     url: string;
     /** `X-Polychat-Memtree-Index`: what the link is news about. */
@@ -505,8 +504,11 @@ interface ProxyState {
     statusLinks?: StatusLinkFiles;
     /** Session → its stable link (`/m/sessions/<id>`), once a lookup named it. Bounded. */
     stableSessionLinks: Map<string, string>;
-    /** Last URL checked for pruning per session. */
-    checkedStatusLinks: Map<string, string>;
+    /** Last size received from the server per session, scoped to the reported tree. */
+    treeSizes: Map<string, {
+        url: string;
+        tokens: number;
+    }>;
     statusLinkRefresh: boolean;
     statusLineSince?: number;
     memtreeLinkPlacement: MemtreeLinkPlacement;

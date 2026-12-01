@@ -23,7 +23,7 @@ import { FirstTreeMarker } from "./first-tree.js";
 import { StablePrefixStore } from "./prefix-store.js";
 import { ToolOutputStore } from "./tool-output-store.js";
 import { NewestTreeLookup } from "./memtree-newest.js";
-import { readStatusPage, StatusLinkFiles } from "./status-link.js";
+import { StatusLinkFiles } from "./status-link.js";
 import { statusLineWantsLink, statuslinePaths } from "./statusline.js";
 import { autoInstallStatusline } from "./statusline-auto.js";
 import { ClaudeTranscriptUsage } from "./transcript-usage.js";
@@ -328,10 +328,6 @@ function linkDeps(mode) {
         baseUrl: memtreeBaseUrlFor(mode, {}),
         apiKey: storedApiKey(mode),
         command: mode === "production" ? "ccc" : `ccc ${mode}`,
-        onAccessDenied: sessionId => {
-            new MemtreeLinkStore().remove(sessionId);
-            new StatusLinkFiles().remove(sessionId);
-        },
         stdout: (text) => process.stdout.write(text),
         stderr: (text) => process.stderr.write(text),
     };
@@ -636,7 +632,6 @@ async function main() {
     });
     const nativeOneMillionContext = claudeNativeOneMillionContextEnabled(process.env);
     const memtreeLinkPlacement = memtreeLinkPlacementFromEnv(process.env.CCC_MEMTREE_LINK);
-    const fingerprint = memtree.storageIdentity;
     const statusLinks = new StatusLinkFiles();
     const memtreeLinkStore = new MemtreeLinkStore();
     const transcriptUsage = new ClaudeTranscriptUsage();
@@ -815,7 +810,7 @@ async function main() {
     proxyModeChild = httpsProxyChild(httpsProxy, proxy.port, isDebugMode);
     const child = spawnClaude(claude.command, childArgs, {
         env: withClaudeOnPath({ ...claudeChildEnv(process.env, `http://127.0.0.1:${proxy.port}`, proxyModeChild),
-            CCC_STATUSLINE_DIR: statusLinks.dir, CCC_STATUSLINE_FINGERPRINT: fingerprint }, claude),
+            CCC_STATUSLINE_RUN_ID: statusLinks.runId }, claude),
         stdio: "inherit",
     });
     // Its memtree MCP server asks the proxy which session this process is on.
@@ -937,7 +932,7 @@ async function main() {
         const hint = exitResumeHint({
             interactive: interactiveUi,
             sessionId,
-            page: interactiveUi && memtreeLinkPlacement !== "off" ? readStatusPage(sessionId, statusLinks.dir, fingerprint) : undefined,
+            page: memtreeLinkPlacement === "off" ? undefined : statusLinks.published(sessionId),
             mode,
             color: terminalSupportsColor(),
         });

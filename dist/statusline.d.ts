@@ -22,7 +22,7 @@ export declare function statuslineMain(args: string[], paths?: StatuslinePaths, 
 /** The status line: the wrapped command's output, then the session's link. */
 export declare function renderStatusline(input: string, paths: StatuslinePaths, env?: NodeJS.ProcessEnv): Promise<string>;
 /** ` 🌿 tree` linked to the session's page, or the URL; "" with no cached link. */
-export declare function linkSegment(sessionId: unknown, env?: NodeJS.ProcessEnv, dir?: string | undefined): string;
+export declare function linkSegment(sessionId: unknown, env?: NodeJS.ProcessEnv, dir?: string): string;
 /**
  * Point Claude Code's statusLine at `ccc statusline`, saving the current one to wrap.
  * Re-running is harmless; a statusLine that is not a command is left alone.

@@ -15,7 +15,7 @@
  */
 import { CLIENT_NAME, CLIENT_VERSION } from "./memtree.js";
 import { sourceTokens } from "./tree-tokens.js";
-import { linkAccessDenied, SESSION_ID, validatedTreeUrl } from "./memtree-newest.js";
+import { SESSION_ID, validatedTreeUrl } from "./memtree-newest.js";
 
 /** The whole lookup, every page included, gives up after this long. */
 export const LINK_TIMEOUT_MS = 5_000;
@@ -41,7 +41,6 @@ export interface LinkDeps {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
   timeoutMs?: number;
-  onAccessDenied?: (sessionId: string) => void;
 }
 
 export interface SessionLink {
@@ -97,7 +96,7 @@ export function parseLinkArgs(
 /** Pages through the owner's sessions matching the id, under one deadline. */
 export async function findSessionLink(
   sessionId: string,
-  deps: Pick<LinkDeps, "fetch" | "baseUrl" | "apiKey" | "timeoutMs" | "onAccessDenied">
+  deps: Pick<LinkDeps, "fetch" | "baseUrl" | "apiKey" | "timeoutMs">
 ): Promise<Lookup> {
   // A referenced timer, not AbortSignal.timeout (unreferenced): the deadline
   // must fire even when nothing else keeps the event loop alive.
@@ -112,14 +111,14 @@ export async function findSessionLink(
 
 async function lookupPages(
   sessionId: string,
-  deps: Pick<LinkDeps, "fetch" | "baseUrl" | "apiKey" | "onAccessDenied">,
+  deps: Pick<LinkDeps, "fetch" | "baseUrl" | "apiKey">,
   signal: AbortSignal
 ): Promise<Lookup> {
   const query = new URLSearchParams({ q: sessionId, limit: String(SESSIONS_LIMIT) });
   const seen = new Set<string>();
   try {
     for (let page = 0; page < MAX_PAGES; page++) {
-      const body = await fetchSessionsPage(deps, sessionId, query, signal);
+      const body = await fetchSessionsPage(deps, query, signal);
       if (typeof body === "string") return { kind: "error", message: body };
       const item = body.sessions.find((s) => sameSession(s?.session_id, sessionId));
       if (item) return linkFromItem(item);
@@ -146,8 +145,7 @@ interface SessionsPage {
 
 /** One page of the listing, or an error message for a refusal or a bad body. */
 async function fetchSessionsPage(
-  deps: Pick<LinkDeps, "fetch" | "baseUrl" | "apiKey" | "onAccessDenied">,
-  sessionId: string,
+  deps: Pick<LinkDeps, "fetch" | "baseUrl" | "apiKey">,
   query: URLSearchParams,
   signal: AbortSignal
 ): Promise<SessionsPage | string> {
@@ -162,7 +160,6 @@ async function fetchSessionsPage(
       "x-client-version": CLIENT_VERSION,
     },
   });
-  if (linkAccessDenied(res.status)) deps.onAccessDenied?.(sessionId);
   const text = await res.text();
   if (!res.ok) return `HTTP ${res.status} from the MemTree server: ${preview(text)}`;
   try {

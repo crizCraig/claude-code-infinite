@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { StatusLinkFiles, readStatusLink } from "../dist/status-link.js";
+import { StatusLinkFiles } from "../dist/status-link.js";
 import v8 from "node:v8";
 import vm from "node:vm";
 import {
@@ -3036,19 +3036,19 @@ function statuslineFixture(t) {
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const dir = path.join(home, ".claude-code-infinite", "statusline");
   const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
-  const fingerprint = new MemtreeClient({ baseUrl: "http://127.0.0.1:1", apiKey: "k" }).storageIdentity;
+  const files = new StatusLinkFiles(dir);
   function render(sessionId = "session-1", missingNode = false) {
     const result = spawnSync(missingNode ? cli : process.execPath,
       missingNode ? ["statusline"] : [cli, "statusline"], {
         input: JSON.stringify({ session_id: sessionId }), encoding: "utf8",
         env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home,
-          CCC_STATUSLINE_FINGERPRINT: fingerprint,
-          CCC_STATUSLINE_DIR: dir, CCC_STATUSLINE_LINK: "url", CCC_STATUSLINE_WRAPPED: "", ...(missingNode ? { PATH: home } : {}) },
+          CCC_STATUSLINE_RUN_ID: files.runId,
+          CCC_STATUSLINE_LINK: "url", CCC_STATUSLINE_WRAPPED: "", ...(missingNode ? { PATH: home } : {}) },
       });
     assert.equal(result.status, missingNode ? 127 : 0, result.stderr);
     return result.stdout;
   }
-  return { dir, render, files: new StatusLinkFiles(dir) };
+  return { dir, render, files };
 }
 
 for (const statusLineShowsLink of [false, true]) {
@@ -11374,6 +11374,22 @@ test("a resumed session links its newest tree, while MCP resumes from the stored
   }
 });
 
+test("replaying a cached compression cannot restore a cleared tree size", async t => {
+  const server = await mockMemtree(200, compressedOnce, {
+    ...pageHeaders(PAGE_URL_1, "index-a"), "x-polychat-memtree-source-tokens": "950000",
+  });
+  t.after(() => server.close());
+  const client = new MemtreeClient({ baseUrl: server.origin, apiKey: "k" });
+  let size;
+  const meta = { sessionId: "session-1", onTreeSize: (_url, tokens) => { size = tokens; } };
+  const compress = () => client.compress("same-history", followupTurn("again"), 200000, undefined, meta);
+  const first = await compress();
+  assert.equal(size, 950000);
+  size = undefined;
+  assert.equal(await compress(), first);
+  assert.equal(size, undefined);
+});
+
 test("the status line's link file follows the session's page, then its newest tree", async () => {
   const { StatusLinkFiles, readStatusLink } = await import("../dist/status-link.js");
   const { linkSegment } = await import("../dist/statusline.js");
@@ -11396,9 +11412,9 @@ test("the status line's link file follows the session's page, then its newest tr
     return { status: 200, body: Buffer.from(JSON.stringify(
       { sessions: [sessionsItem(q, NEWEST_REQUEST_ID)] })) };
   });
-  const proxy = await startProxy({ memtree, upstreamOrigin: upstream.origin, newestTrees: lookup,
-    statusLinks: new StatusLinkFiles(dir) });
-  const renderEnv = { CCC_STATUSLINE_LINK: "url", CCC_STATUSLINE_FINGERPRINT: memtree.storageIdentity };
+  const files = new StatusLinkFiles(dir);
+  const proxy = await startProxy({ memtree, upstreamOrigin: upstream.origin, newestTrees: lookup, statusLinks: files });
+  const renderEnv = { CCC_STATUSLINE_LINK: "url", CCC_STATUSLINE_RUN_ID: files.runId };
   try {
     assert.equal(readStatusLink("session-1", dir), undefined);
     await armMainTurn(proxy, "turn two", "prompt-1");
@@ -11516,9 +11532,14 @@ test("the same stable link tracks its newest tree's count using only existing lo
   assert.equal(render(), stable, "the next lookup can have an unknown size at the same URL");
 });
 
-for (const endpoint of ["sessions", "current.json?session=session-1", "sessions?q=session-1",
-  "sessions/session-1.json", `${NEWEST_REQUEST_ID}-v3-own.json`]) {
-  test(`a denied ${endpoint} lookup clears the live session's tree and stable link`, async t => {
+for (const [endpoint, status, body = {}] of [
+  ["sessions", 401], ["sessions", 403], ["sessions", 404], ["sessions", 200, { sessions: [] }],
+  ["sessions", 200, { detail: "Can't read this page" }], ["current.json?session=session-1", 404],
+  ["current.json?session=session-1", 200, { detail: "Can't read this page" }],
+  ["sessions?q=session-1", 403], ["sessions?q=session-1", 200, { sessions: [] }],
+  ["sessions/session-1.json", 200, { session_id: "session-1", pages: [] }], ["sessions/session-1.json", 401], [`${NEWEST_REQUEST_ID}-v3-own.json`, 404],
+]) {
+  test(`clears the count and keeps the stable URL after ${endpoint} returns ${status} ${JSON.stringify(body)}`, async t => {
     const { files, render } = statuslineFixture(t);
     const stable = "https://staging.example/m/sessions/session-1";
     const item = sessionsItem("session-1", NEWEST_REQUEST_ID);
@@ -11529,27 +11550,27 @@ for (const endpoint of ["sessions", "current.json?session=session-1", "sessions?
     const { lookup } = await newestLookup(() => response, () => now);
     const memtree = new MemtreeClient({ baseUrl: "http://127.0.0.1:1", apiKey: "k" });
     t.mock.method(memtree, "fetchMemTree", async () => ({
-      status: 403, contentType: "application/json", body: Buffer.from("{}"),
+      status, contentType: "application/json", body: Buffer.from(JSON.stringify(body)),
     }));
     const proxy = await startProxy({ memtree, newestTrees: lookup, statusLinks: files });
     t.after(() => proxy.close());
     await lookup.settle("session-1");
     assert.equal(render(), `9.2M · ${stable}`);
     if (endpoint === "sessions") {
-      response = 403;
+      response = status === 200 ? body : status;
       now += 60001;
       await lookup.settle("session-1");
     } else {
       const res = await fetch(`http://127.0.0.1:${proxy.port}/memtree/${endpoint}`, {
         headers: { "x-claude-code-session-id": "session-1" },
       });
-      assert.equal(res.status, 403);
-      assert.equal(res.headers.get("x-memtree-page"), null);
+      assert.equal(res.status, status);
     }
-    assert.equal(lookup.cached("session-1"), undefined);
-    assert.equal(lookup.sessionUrl("session-1"), undefined);
-    assert.equal(render(), "");
-    assert.equal(await getCurrentId(proxy, "session-1"), 404);
+    assert.equal(render(), stable);
+    assert.equal(files.published("session-1").sourceTokens, undefined);
+    const start = await postHook(proxy, { hook_event_name: "SessionStart", source: "resume" });
+    assert.doesNotMatch(start.body?.systemMessage ?? "", /9\.2M/);
+    if (endpoint === "sessions" && status === 404) return; // Main backs off unsupported endpoints.
     response = { sessions: [item] };
     now += 60001;
     await lookup.settle("session-1");
@@ -11575,7 +11596,6 @@ test("a blank status line clears a previous render", async t => {
   const { stop, files, dir, render } = await heartbeatProxy(t);
   assert.equal(render(), NEWEST_URL);
   fs.unlinkSync(path.join(dir, "session-1.url"));
-  fs.unlinkSync(path.join(dir, "session-1.json"));
   assert.equal(render(), "");
   files.write("session-1", NEWEST_URL);
   assertStopLink(await stop());
@@ -11729,10 +11749,7 @@ for (const refresh of [false, true]) {
     });
     t.after(() => proxy.close());
     await lookup.settle("session-1");
-    fs.unlinkSync(path.join(dir, "session-1.url"));
-
     const calls = [];
-    const probe = deferred();
     for (const [api, methods] of [
       [fs, ["existsSync", "readFileSync", "writeFileSync", "statSync", "mkdirSync", "renameSync", "accessSync"]],
       [fs.promises, ["access", "stat", "readFile", "writeFile"]],
@@ -11741,29 +11758,17 @@ for (const refresh of [false, true]) {
         const original = api[method];
         t.mock.method(api, method, (...args) => {
           if (String(args[0]).startsWith(dir)) {
-            calls.push(method);
-            if (method === "access") return probe.promise.then(() => original(...args));
+            calls.push([method, path.basename(args[0])]);
           }
           return original(...args);
         });
       }
     }
     const send = () => postSessionMessages(proxy.port, [{ role: "user", content: "hello" }]);
-    try {
-      await within(send(), "an ordinary request waited for the filesystem probe");
-    } finally {
-      probe.resolve();
-    }
-    if (refresh) {
-      await waitFor(() => fs.existsSync(path.join(dir, "session-1.url")));
-      assert.equal(readStatusLink("session-1", dir), stable);
-    } else {
-      assert.deepEqual(calls, [], "a known, pruned URL causes no I/O with refresh disabled");
-    }
-    calls.length = 0;
     await send();
     await send();
-    assert.deepEqual(calls, [], "no per-request filesystem check");
+    const expected = refresh ? Array(2).fill(["readFileSync", "session-1.url"]) : [];
+    assert.deepEqual(calls, expected, "only main's URL check when refresh is enabled");
     assert.deepEqual(asked, ["session-1"]);
   });
 }

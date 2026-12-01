@@ -1064,6 +1064,7 @@ export class MemtreeClient {
             compressionTargetTokens: meta?.compressionTargetTokens,
             compressionThresholdTokens: meta?.compressionThresholdTokens,
             prepare: meta?.prepare,
+            onTreeSize: meta?.onTreeSize,
             clientInputTokens: meta?.clientInputTokens,
             clientInputTokensExact: meta?.clientInputTokensExact,
             messageUsage: meta?.messageUsage,
@@ -1761,6 +1762,8 @@ export class MemtreeClient {
             const memtreeIndex = response.headers.get("x-polychat-memtree-index") ?? undefined;
             const rawTokens = response.headers.get("x-polychat-memtree-source-tokens");
             const tokens = rawTokens && /^\d+$/.test(rawTokens) ? sourceTokens(Number(rawTokens)) : undefined;
+            if (memtreeUrl && memtreeIndex)
+                opts.onTreeSize?.(memtreeUrl, tokens);
             this.unpaidDetail = null; // a success proves the key is paid (again)
             ok = true;
             if (!opts.indexOnly)
@@ -1786,7 +1789,6 @@ export class MemtreeClient {
             return {
                 ...json,
                 clientLatencyMs,
-                ...(tokens !== undefined && { sourceTokens: tokens }),
                 ...(memtreeUrl ? { memtreeUrl } : {}),
                 ...(memtreeIndex ? { memtreeIndex } : {}),
             };

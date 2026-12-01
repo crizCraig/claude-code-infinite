@@ -58,7 +58,7 @@ export function statuslinePaths(env: NodeJS.ProcessEnv = process.env): Statuslin
   // One saved original per settings file, however it is reached (aliases, symlinks).
   const resolved = resolvedPath(settings);
   const key = createHash("sha256").update(resolved).digest("hex").slice(0, 12);
-  return { settings, links: env.CCC_STATUSLINE_DIR, saved: path.join(getConfigDir(), `statusline-${key}.json`) };
+  return { settings, saved: path.join(getConfigDir(), `statusline-${key}.json`) };
 }
 
 /** Render the status line or manage its installation. */
@@ -95,7 +95,7 @@ async function statuslineOutput(input: string, paths: StatuslinePaths, env: Node
   if (env[WRAPPED_ENV]) return { text: "", sessionId };
   const wrapped = savedStatusLine(savedFile(paths));
   const base = wrapped ? await runWrapped(wrapped.command, input) : "";
-  const page = readStatusPage(sessionId, paths.links, env.CCC_STATUSLINE_FINGERPRINT);
+  const page = readStatusPage(sessionId, paths.links, env.CCC_STATUSLINE_RUN_ID);
   const url = page?.url;
   const segment = formatLink(page, env);
   return { sessionId, url, text: base && segment ? `${base}${STATUSLINE_SEPARATOR}${segment}` : base || segment };
@@ -103,9 +103,9 @@ async function statuslineOutput(input: string, paths: StatuslinePaths, env: Node
 
 /** ` 🌿 tree` linked to the session's page, or the URL; "" with no cached link. */
 export function linkSegment(
-  sessionId: unknown, env: NodeJS.ProcessEnv = process.env, dir = env.CCC_STATUSLINE_DIR
+  sessionId: unknown, env: NodeJS.ProcessEnv = process.env, dir?: string
 ): string {
-  return formatLink(readStatusPage(sessionId, dir, env.CCC_STATUSLINE_FINGERPRINT), env);
+  return formatLink(readStatusPage(sessionId, dir, env.CCC_STATUSLINE_RUN_ID), env);
 }
 
 function formatLink(page: StatusLink | undefined, env: NodeJS.ProcessEnv): string {
@@ -409,8 +409,7 @@ export function statusLineWantsLink(settingsFile = statuslinePaths().settings): 
   const command = ((readJson(settingsFile) as { statusLine?: { command?: unknown } } | undefined)
     ?.statusLine)?.command;
   return typeof command === "string" &&
-    (CCC_STATUSLINE.test(command) || command.includes(".claude-code-infinite/statusline") ||
-      command.includes("CCC_STATUSLINE_DIR"));
+    (CCC_STATUSLINE.test(command) || command.includes(".claude-code-infinite/statusline"));
 }
 
 function writeStdout(text: string): Promise<void> {

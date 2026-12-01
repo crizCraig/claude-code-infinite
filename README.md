@@ -275,8 +275,8 @@ kitty, VS Code, JetBrains, Windows Terminal); elsewhere you get the plain URL.
 
 `ccc` keeps each session's MemTree link in
 `~/.claude-code-infinite/statusline/<session id>.url`. Existing scripts can keep reading
-that file. The adjacent JSON record supplies the count when its URL and account/backend
-fingerprint match the current session. On servers that offer it, the URL is the
+that file. The adjacent JSON record supplies a count only when this proxy launch has received
+one for the session and the record matches the current URL. On servers that offer it, the URL is the
 session's stable link (`/m/sessions/<session id>`, yours only: it opens the session's newest
 tree with its newest messages, so it never goes stale; to share a tree with someone, use the
 page's Share control, not this link); otherwise the newest tree's link,
