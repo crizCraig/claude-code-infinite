@@ -143,7 +143,7 @@ import {
   type FirstTreeIntro,
   type NoticeHookInput,
   type SessionStartHookInput,
-  type SuccessLink
+  type NoticePage
 } from "./hooks.js";
 import { USAGE_LABEL, USAGE_SIGN_IN_NOTE } from "./usage-link.js";
 import { hyperlink } from "./payment-gate.js";
@@ -4019,7 +4019,7 @@ function sessionLink(
   state: ProxyState,
   sessionId: string | undefined,
   source: CurrentPage | undefined
-): SuccessLink | undefined {
+): NoticePage | undefined {
   const newest = state.newestTrees?.peek(sessionId);
   // The note suggests /memtree-compact, which cannot run while MemTree is paused.
   const note = source && !source.compressed && state.unpaidDetail() === null
@@ -4033,7 +4033,7 @@ function sessionLink(
  * recap rides the stable compressed prefix and its compress page goes stale.
  * Falls back to that page; never another session's.
  */
-function recapLink(state: ProxyState, sessionId: string | undefined): SuccessLink | undefined {
+function recapLink(state: ProxyState, sessionId: string | undefined): NoticePage | undefined {
   const page = currentMemtreePage(state, sessionId);
   const foreign =
     page !== undefined && sessionId !== undefined &&

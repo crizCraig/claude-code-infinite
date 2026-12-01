@@ -50,6 +50,23 @@ test("trailer delivery is isolated by session, including identical link keys", (
   assert.match(queue.claim(stop({ session_id: "C" })).systemMessage, /https:\/\/x\/C/);
 });
 
+test("legacy queue links render on Stop, success and resume", () => {
+  const url = "https://example.org/m/tree";
+  const old = { key: "a", link: url, note: "original note" };
+  const pair = { key: "a", url, note: old.note };
+  function render(input) {
+    const queue = new NoticeDeliveryQueue(undefined, undefined, false);
+    queue.setTrailer(() => input, "stop");
+    const trailer = queue.claim(stop());
+    queue.setLink(() => input);
+    queue.queuePrefix("optimized");
+    return [trailer, queue.claim(stop()), queue.resumeLine(input)];
+  }
+  const expected = render(pair);
+  for (const value of expected) assert.ok(JSON.stringify(value).includes(url));
+  assert.deepEqual(render(old), expected);
+});
+
 test("turn Stop fallback includes the success link exactly once in both color modes", () => {
   for (const color of [true, false]) {
     const queue = new NoticeDeliveryQueue(undefined, undefined, color);

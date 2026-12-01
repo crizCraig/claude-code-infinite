@@ -199,7 +199,7 @@ export function indexLagEvidence(result) {
     if (indexBehind(result))
         return true;
     return !didMemtreeCompress(result) && !(cachedPromptTokenCount(result) ?? 0) &&
-        !!result.memtreePage?.url;
+        !!(result.memtreePage?.url || result.memtreeUrl);
 }
 /** The server's `memory_ready_in_seconds`, when it is a positive number. */
 export function memoryReadySeconds(result) {
@@ -1789,6 +1789,7 @@ export class MemtreeClient {
             return {
                 ...json,
                 clientLatencyMs,
+                ...(memtreePage && { memtreeUrl: memtreePage.url }),
                 memtreePage,
                 ...(memtreeIndex ? { memtreeIndex } : {}),
             };

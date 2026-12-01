@@ -71,6 +71,8 @@ export interface NewestTreeAnswer {
 }
 
 interface Entry {
+  /** Present only for a successful lookup, including an explicit absence. */
+  sessionLink?: TreeLink | null;
   tree?: NewestTree;
   fetchedAt: number;
   /**
@@ -107,7 +109,7 @@ export class NewestTreeLookup {
     this.listeners.push(listener);
   }
 
-  /** Call `listener` when a lookup first names a session's stable link (the status line). */
+  /** Call `listener` when a lookup changes the stable link or its size (the status line). */
   onSessionLink(listener: (sessionId: string, link: TreeLink) => void): void {
     this.sessionLinkListeners.push(listener);
   }
@@ -244,7 +246,9 @@ export class NewestTreeLookup {
     const entry = (): Entry => ({
       tree: known?.tree, fetchedAt: this.now(), answered: known?.tree !== undefined,
     });
-    const answer = (tree?: NewestTree): Entry => ({ tree, fetchedAt: this.now(), answered: true });
+    const answer = (tree?: NewestTree, sessionLink = tree?.sessionLink): Entry => ({
+      tree, sessionLink: sessionLink ?? null, fetchedAt: this.now(), answered: true,
+    });
     const query = new URLSearchParams({ q: sessionId, limit: String(SESSIONS_LIMIT) });
     const cursors = new Set<string>();
     try {
@@ -261,11 +265,10 @@ export class NewestTreeLookup {
           (s: { session_id?: unknown } | null) => s?.session_id === sessionId
         ) as { latest_tree?: unknown } | undefined;
         if (exact) {
-          this.rememberSessionLink(sessionId, sessionLinkFrom(exact));
-          if (exact.latest_tree === null || exact.latest_tree === undefined) return answer();
+          if (exact.latest_tree == null) return answer(undefined, sessionLinkFrom(exact));
           const tree = newestTreeFrom(body, sessionId);
           // An unusable tree is not "none": keep what was known, like a failure.
-          return tree ? answer(tree) : entry();
+          return tree ? answer(tree) : { ...entry(), sessionLink: sessionLinkFrom(exact) ?? null };
         }
         const cursor = body.next_cursor;
         if (cursor === null || cursor === undefined || cursor === "") return answer();
@@ -279,8 +282,11 @@ export class NewestTreeLookup {
     return entry();
   }
 
-  private rememberSessionLink(sessionId: string, link: TreeLink | undefined): void {
-    if (!link || this.sessionLinks.get(sessionId)?.url === link.url) return;
+  private rememberSessionLink(sessionId: string, reported: TreeLink | null): void {
+    const previous = this.sessionLinks.get(sessionId);
+    // A stable URL remains usable when a later answer no longer identifies its target.
+    const link = reported ?? (previous && { url: previous.url });
+    if (!link || (previous?.url === link.url && previous.size === link.size)) return;
     this.sessionLinks.delete(sessionId);
     this.sessionLinks.set(sessionId, link);
     while (this.sessionLinks.size > MAX_SESSIONS) {
@@ -301,6 +307,7 @@ export class NewestTreeLookup {
     while (this.entries.size > MAX_SESSIONS) {
       this.entries.delete(this.entries.keys().next().value!);
     }
+    if (entry.sessionLink !== undefined) this.rememberSessionLink(sessionId, entry.sessionLink);
     if (!entry.tree) {
       if (entry.answered) this.notifyAnswered(sessionId);
       return;
@@ -347,12 +354,12 @@ export function latestTreeLink(tree: { links?: { url?: unknown }; source_tokens?
 /** A sessions item's stable link (`links.url`, polychat's /m/sessions/<id>), validated. */
 export function sessionLinkFrom(item: unknown): TreeLink | undefined {
   const { links, session_id: sessionId } =
-    (item ?? {}) as { links?: { url?: unknown }; session_id?: unknown };
+    (item ?? {}) as { links?: { url?: unknown; source_tokens?: unknown }; session_id?: unknown };
   const url = typeof links?.url === "string" ? validatedTreeUrl(links.url) : undefined;
   // Only this session's own stable link (review r9): never another page.
   const own = typeof sessionId === "string" &&
     url?.split(/[?#]/)[0].endsWith(`/m/sessions/${encodeURIComponent(sessionId)}`);
-  return own && url ? { url } : undefined;
+  return own && url ? treeLink({ url, size: links?.source_tokens }) : undefined;
 }
 
 /** Preserve the server-selected reference; shortening it can select another tree. */

@@ -162,10 +162,11 @@ type NoticeText = string | (() => string);
  * styled text: Claude Code linkifies bare URLs and would swallow a trailing
  * SGR reset into the link text.
  */
-type LinkResolver = (sessionId: string | undefined) => SuccessLink | undefined;
+type LinkResolver = (sessionId: string | undefined) => SuccessLink | NoticePage | undefined;
 
 /** A link to show on the success line, shown once per distinct `key`. */
-export interface SuccessLink extends TreeLink {
+export interface SuccessLink {
+  link: string;
   /** What makes this link news — e.g. the index it stands for, not its URL. */
   key: string;
   /**
@@ -174,6 +175,13 @@ export interface SuccessLink extends TreeLink {
    * passed through whole.
    */
   note?: string;
+}
+
+export type NoticePage = Omit<SuccessLink, "link"> & TreeLink;
+
+function noticePage(input: SuccessLink | NoticePage): NoticePage {
+  if ("url" in input) return input;
+  return { key: input.key, url: input.link, note: input.note };
 }
 
 /**
@@ -371,7 +379,8 @@ export class NoticeDeliveryQueue {
    * before any new turn. Marks the key as shown, so the next trailer under a
    * message renders dim (unchanged) rather than green (new).
    */
-  resumeLine(link: SuccessLink, sessionId?: string): string {
+  resumeLine(input: SuccessLink | NoticePage, sessionId?: string): string {
+    const link = noticePage(input);
     this.deliveryFor(sessionId).trailer = link.key;
     this.deliveryFor(sessionId).trailerUrl = link.url;
     this.deliveryFor(sessionId).link = link.key;
@@ -602,10 +611,11 @@ export class NoticeDeliveryQueue {
   }
 
   /** The session's current link, shown or not. Resolver failures never break a hook. */
-  private currentLink(sessionId: string | undefined): SuccessLink | undefined {
+  private currentLink(sessionId: string | undefined): NoticePage | undefined {
     if (!this.link) return undefined;
     try {
-      const link = this.link(sessionId);
+      const input = this.link(sessionId);
+      const link = input && noticePage(input);
       return link?.url && link.key ? link : undefined;
     } catch {
       return undefined;
@@ -613,15 +623,9 @@ export class NoticeDeliveryQueue {
   }
 
   /** The link if its key changed since last shown, without marking it. Resolver failures never break a hook. */
-  private resolveLink(sessionId: string | undefined): SuccessLink | undefined {
-    if (!this.link) return undefined;
-    let link: SuccessLink | undefined;
-    try {
-      link = this.link(sessionId);
-    } catch {
-      return undefined;
-    }
-    return link?.url && link.key && link.key !== this.deliveryFor(sessionId).link ? link : undefined;
+  private resolveLink(sessionId: string | undefined): NoticePage | undefined {
+    const link = this.currentLink(sessionId);
+    return link && link.key !== this.deliveryFor(sessionId).link ? link : undefined;
   }
 
   /**
@@ -632,9 +636,10 @@ export class NoticeDeliveryQueue {
    */
   private renderTrailer(sessionId: string | undefined, statusLineShows?: (url: string) => boolean): string | undefined {
     if (!this.trailer) return undefined;
-    let link: SuccessLink | undefined;
+    let link: NoticePage | undefined;
     try {
-      link = this.trailer(sessionId);
+      const input = this.trailer(sessionId);
+      link = input && noticePage(input);
     } catch {
       return undefined;
     }
@@ -662,7 +667,7 @@ export class NoticeDeliveryQueue {
    * The session's first tree: bold leaf title, the value in one line, the
    * URL below; for the user's first tree ever, one dim line on what to do.
    */
-  private firstTreeNotice(link: SuccessLink, sessionId: string | undefined): string {
+  private firstTreeNotice(link: NoticePage, sessionId: string | undefined): string {
     const title = this.color
       ? `${ANSI_BOLD}${this.styleSuccess(FIRST_TREE_TITLE)}${ANSI_NORMAL_INTENSITY}`
       : FIRST_TREE_TITLE;
@@ -682,7 +687,7 @@ export class NoticeDeliveryQueue {
   }
 
   /** The link notice with its note dim. */
-  private linkNotice(label: string, link: SuccessLink): string {
+  private linkNotice(label: string, link: NoticePage): string {
     return linkLines(label, countedLink(link), link.note && this.styleDim(link.note));
   }
 

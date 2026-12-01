@@ -70,7 +70,7 @@ export class NewestTreeLookup {
     onTree(listener) {
         this.listeners.push(listener);
     }
-    /** Call `listener` when a lookup first names a session's stable link (the status line). */
+    /** Call `listener` when a lookup changes the stable link or its size (the status line). */
     onSessionLink(listener) {
         this.sessionLinkListeners.push(listener);
     }
@@ -210,7 +210,9 @@ export class NewestTreeLookup {
         const entry = () => ({
             tree: known?.tree, fetchedAt: this.now(), answered: known?.tree !== undefined,
         });
-        const answer = (tree) => ({ tree, fetchedAt: this.now(), answered: true });
+        const answer = (tree, sessionLink = tree?.sessionLink) => ({
+            tree, sessionLink: sessionLink ?? null, fetchedAt: this.now(), answered: true,
+        });
         const query = new URLSearchParams({ q: sessionId, limit: String(SESSIONS_LIMIT) });
         const cursors = new Set();
         try {
@@ -227,12 +229,11 @@ export class NewestTreeLookup {
                     return entry();
                 const exact = body.sessions.find((s) => s?.session_id === sessionId);
                 if (exact) {
-                    this.rememberSessionLink(sessionId, sessionLinkFrom(exact));
-                    if (exact.latest_tree === null || exact.latest_tree === undefined)
-                        return answer();
+                    if (exact.latest_tree == null)
+                        return answer(undefined, sessionLinkFrom(exact));
                     const tree = newestTreeFrom(body, sessionId);
                     // An unusable tree is not "none": keep what was known, like a failure.
-                    return tree ? answer(tree) : entry();
+                    return tree ? answer(tree) : { ...entry(), sessionLink: sessionLinkFrom(exact) ?? null };
                 }
                 const cursor = body.next_cursor;
                 if (cursor === null || cursor === undefined || cursor === "")
@@ -248,8 +249,11 @@ export class NewestTreeLookup {
         }
         return entry();
     }
-    rememberSessionLink(sessionId, link) {
-        if (!link || this.sessionLinks.get(sessionId)?.url === link.url)
+    rememberSessionLink(sessionId, reported) {
+        const previous = this.sessionLinks.get(sessionId);
+        // A stable URL remains usable when a later answer no longer identifies its target.
+        const link = reported ?? (previous && { url: previous.url });
+        if (!link || (previous?.url === link.url && previous.size === link.size))
             return;
         this.sessionLinks.delete(sessionId);
         this.sessionLinks.set(sessionId, link);
@@ -271,6 +275,8 @@ export class NewestTreeLookup {
         while (this.entries.size > MAX_SESSIONS) {
             this.entries.delete(this.entries.keys().next().value);
         }
+        if (entry.sessionLink !== undefined)
+            this.rememberSessionLink(sessionId, entry.sessionLink);
         if (!entry.tree) {
             if (entry.answered)
                 this.notifyAnswered(sessionId);
@@ -318,7 +324,7 @@ export function sessionLinkFrom(item) {
     // Only this session's own stable link (review r9): never another page.
     const own = typeof sessionId === "string" &&
         url?.split(/[?#]/)[0].endsWith(`/m/sessions/${encodeURIComponent(sessionId)}`);
-    return own && url ? { url } : undefined;
+    return own && url ? treeLink({ url, size: links?.source_tokens }) : undefined;
 }
 /** Preserve the server-selected reference; shortening it can select another tree. */
 export function validatedTreeUrl(serverUrl) {

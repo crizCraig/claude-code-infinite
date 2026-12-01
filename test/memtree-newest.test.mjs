@@ -67,6 +67,34 @@ test("a session's stable link is kept even before it has a tree, and announced",
   assert.equal(other.sessionLink("session-1"), undefined, "never another session's link");
 });
 
+test("stable link refreshes replace the pair, even when only its size changes", async () => {
+  const url = "https://staging.example/m/sessions/session-1";
+  const sizes = [0, 950000, undefined];
+  const { lookup, clock } = scripted((q, call) => {
+    const row = item(q, NEW_ID);
+    row.latest_tree.source_tokens = 9200000;
+    row.links = { url, source_tokens: sizes[call] };
+    return { sessions: [row] };
+  });
+  const seen = [];
+  lookup.onSessionLink((_, link) => seen.push(link));
+  for (const pair of [{ url, size: 0 }, { url, size: 950000 }, { url }]) {
+    clock.t += NEWEST_TREE_TTL_MS;
+    assert.deepEqual((await lookup.settle("session-1")).sessionLink, pair);
+    assert.deepEqual(lookup.sessionLink("session-1"), pair);
+    assert.deepEqual(seen.at(-1), pair);
+  }
+});
+
+test("a valid stable link remains usable when the pinned page is malformed", async () => {
+  const url = "https://staging.example/m/sessions/session-1";
+  const { lookup } = scripted(() => ({ sessions: [{
+    session_id: "session-1", links: { url }, latest_tree: { request_id: NEW_ID },
+  }] }));
+  assert.equal(await lookup.settle("session-1"), undefined);
+  assert.deepEqual(lookup.sessionLink("session-1"), { url });
+});
+
 test("newestTreeFrom takes only the exact session's tree, with the server's pinned link", () => {
   const body = { sessions: [item("session-2", OLD_ID), item("session-1", NEW_ID)] };
   assert.deepEqual(newestTreeFrom(body, "session-1"), { url: NEW_URL, key: `${NEW_ID}-v1-own` });

@@ -86,10 +86,10 @@ test("README shell snippet prints a size only for the matching URL", t => {
   const file = path.join(dir, SESSION);
   fs.writeFileSync(file + ".url", URL1 + "\n");
   fs.writeFileSync(file + ".json", JSON.stringify({ url: URL1, size: 9200000 }));
-  function run() {
+  function run(commands = 'ccc() { "$NODE" "$CLI" "$@"; }') {
     const shell = process.platform === "win32"
       ? path.join(process.env.ProgramFiles, "Git", "bin", "sh.exe") : "sh";
-    const result = spawnSync(shell, ["-c", 'ccc() { "$NODE" "$CLI" "$@"; }\n' + snippet], {
+    const result = spawnSync(shell, ["-c", commands + "\n" + snippet], {
       encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home, CLI, NODE: process.execPath.replaceAll("\\", "/"),
         input: JSON.stringify({ session_id: SESSION }),
         CCC_STATUSLINE_LINK: "osc8", CCC_STATUSLINE_WRAPPED: "" },
@@ -103,6 +103,12 @@ test("README shell snippet prints a size only for the matching URL", t => {
   assert.equal(run(), label(URL1, " · 9.2M"));
   fs.writeFileSync(file + ".url", URL2 + "\n");
   assert.equal(run(), label(URL2));
+  fs.unlinkSync(file + ".json");
+  assert.equal(run(), label(URL2));
+  // Legacy shell with jq and a missing or older ccc.
+  const jq = `jq() { printf '%s' '${SESSION}'; }`;
+  assert.equal(run(jq + '\nccc() { return 127; }'), label(URL2));
+  assert.equal(run(jq + '\nccc() { echo "Usage"; return 2; }'), label(URL2));
   fs.unlinkSync(file + ".url");
   assert.equal(run(), "");
 });

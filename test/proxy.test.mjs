@@ -11407,6 +11407,7 @@ test("compression replay keeps only the size accompanying the selected URL", asy
     const client = new MemtreeClient({ baseUrl: server.origin, apiKey: "k" });
     const compress = () => client.compress("same-history", followupTurn("again"), 200000);
     const answer = await compress();
+    assert.equal(answer.memtreeUrl, headerUrl ?? PAGE_URL_2);
     assert.deepEqual(answer.memtreePage, headerUrl ? { url: headerUrl, size: 950000 } : { url: PAGE_URL_2 });
     assert.equal(await compress(), answer);
   }
@@ -11594,7 +11595,7 @@ test("the status line links the session's stable page once the server names one"
   const memtree = new MemtreeClient({ baseUrl: memtreeSrv.origin, apiKey: "k" });
   const stable = "https://staging.example/m/sessions/session-1";
   const { lookup } = await newestLookup((q) => ({
-    sessions: [{ ...sessionsItem(q, NEWEST_REQUEST_ID, 9200000), links: { url: stable } }] }));
+    sessions: [{ ...sessionsItem(q, NEWEST_REQUEST_ID, 9200000), links: { url: stable, source_tokens: 950000 } }] }));
   const proxy = await startProxy({ memtree, upstreamOrigin: upstream.origin, newestTrees: lookup,
     memtreeLinkPlacement: "stop", statusLinks: new StatusLinkFiles(dir) });
   try {
@@ -11604,7 +11605,7 @@ test("the status line links the session's stable page once the server names one"
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     const { linkSegment } = await import("../dist/statusline.js");
-    assert.equal(linkSegment("session-1", { CCC_STATUSLINE_LINK: "url" }, dir), stable);
+    assert.equal(linkSegment("session-1", { CCC_STATUSLINE_LINK: "url" }, dir), `950k · ${stable}`);
     const stop = await postHook(proxy, stopHook("prompt-1"));
     assert.ok(stripAnsi(stop.body.systemMessage).includes(`9.2M · ${NEWEST_URL}`));
     assert.equal(readStatusLink("session-1", dir), stable,

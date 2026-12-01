@@ -82,9 +82,10 @@ type NoticeText = string | (() => string);
  * styled text: Claude Code linkifies bare URLs and would swallow a trailing
  * SGR reset into the link text.
  */
-type LinkResolver = (sessionId: string | undefined) => SuccessLink | undefined;
+type LinkResolver = (sessionId: string | undefined) => SuccessLink | NoticePage | undefined;
 /** A link to show on the success line, shown once per distinct `key`. */
-export interface SuccessLink extends TreeLink {
+export interface SuccessLink {
+    link: string;
     /** What makes this link news — e.g. the index it stands for, not its URL. */
     key: string;
     /**
@@ -94,6 +95,7 @@ export interface SuccessLink extends TreeLink {
      */
     note?: string;
 }
+export type NoticePage = Omit<SuccessLink, "link"> & TreeLink;
 /**
  * Introduces the first tree of each session (see FIRST_TREE_TITLE). Answers
  * whether this is the user's first tree ever, and hears when the intro was
@@ -218,7 +220,7 @@ export declare class NoticeDeliveryQueue {
      * before any new turn. Marks the key as shown, so the next trailer under a
      * message renders dim (unchanged) rather than green (new).
      */
-    resumeLine(link: SuccessLink, sessionId?: string): string;
+    resumeLine(input: SuccessLink | NoticePage, sessionId?: string): string;
     /** Whether the next success line would carry a link not shown before. */
     linkPending(sessionId: string | undefined): boolean;
     /**

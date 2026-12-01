@@ -202,6 +202,8 @@ export interface CompressResult {
      * The per-request MemTree page (`X-Polychat-Memtree-Url`), when the server
      * sent one. `.json` on the same path is the machine-readable tree.
      */
+    memtreeUrl?: string;
+    /** The same page with its optional stored source size. */
     memtreePage?: TreeLink;
     /**
      * The completed index this turn was compressed against

@@ -243,6 +243,8 @@ export interface CompressResult {
    * The per-request MemTree page (`X-Polychat-Memtree-Url`), when the server
    * sent one. `.json` on the same path is the machine-readable tree.
    */
+  memtreeUrl?: string;
+  /** The same page with its optional stored source size. */
   memtreePage?: TreeLink;
   /**
    * The completed index this turn was compressed against
@@ -377,7 +379,7 @@ export function indexBehind(result: CompressResult): boolean {
 export function indexLagEvidence(result: CompressResult): boolean {
   if (indexBehind(result)) return true;
   return !didMemtreeCompress(result) && !(cachedPromptTokenCount(result) ?? 0) &&
-    !!result.memtreePage?.url;
+    !!(result.memtreePage?.url || result.memtreeUrl);
 }
 
 /** The server's `memory_ready_in_seconds`, when it is a positive number. */
@@ -2188,6 +2190,7 @@ export class MemtreeClient {
       return {
         ...json,
         clientLatencyMs,
+        ...(memtreePage && { memtreeUrl: memtreePage.url }),
         memtreePage,
         ...(memtreeIndex ? { memtreeIndex } : {}),
       };

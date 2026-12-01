@@ -137,6 +137,11 @@ process.stdin.on("end", async () => {
   } catch {}
 });
 `;
+function noticePage(input) {
+    if ("url" in input)
+        return input;
+    return { key: input.key, url: input.link, note: input.note };
+}
 /** Respect explicit monochrome settings and Node's platform color detection. */
 export function terminalSupportsColor(env = process.env, stream = process.stdout) {
     if (Object.prototype.hasOwnProperty.call(env, "NO_COLOR"))
@@ -222,7 +227,8 @@ export class NoticeDeliveryQueue {
      * before any new turn. Marks the key as shown, so the next trailer under a
      * message renders dim (unchanged) rather than green (new).
      */
-    resumeLine(link, sessionId) {
+    resumeLine(input, sessionId) {
+        const link = noticePage(input);
         this.deliveryFor(sessionId).trailer = link.key;
         this.deliveryFor(sessionId).trailerUrl = link.url;
         this.deliveryFor(sessionId).link = link.key;
@@ -426,7 +432,8 @@ export class NoticeDeliveryQueue {
         if (!this.link)
             return undefined;
         try {
-            const link = this.link(sessionId);
+            const input = this.link(sessionId);
+            const link = input && noticePage(input);
             return link?.url && link.key ? link : undefined;
         }
         catch {
@@ -435,16 +442,8 @@ export class NoticeDeliveryQueue {
     }
     /** The link if its key changed since last shown, without marking it. Resolver failures never break a hook. */
     resolveLink(sessionId) {
-        if (!this.link)
-            return undefined;
-        let link;
-        try {
-            link = this.link(sessionId);
-        }
-        catch {
-            return undefined;
-        }
-        return link?.url && link.key && link.key !== this.deliveryFor(sessionId).link ? link : undefined;
+        const link = this.currentLink(sessionId);
+        return link && link.key !== this.deliveryFor(sessionId).link ? link : undefined;
     }
     /**
      * The trailer line for this session, or undefined when there is no link.
@@ -457,7 +456,8 @@ export class NoticeDeliveryQueue {
             return undefined;
         let link;
         try {
-            link = this.trailer(sessionId);
+            const input = this.trailer(sessionId);
+            link = input && noticePage(input);
         }
         catch {
             return undefined;

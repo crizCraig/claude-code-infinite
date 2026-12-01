@@ -304,11 +304,16 @@ broken status line keeps the Stop fallback. The first tree is always announced.
   original back; run it before uninstalling ccc. `ccc statusline install` adds it again. Not
   on Windows yet (Claude Code runs status lines in Git Bash there): use the snippet.
 - **Manage it yourself:** add this to the end of your own status-line command (it reads
-  Claude Code's JSON from `$input` and works in POSIX shells and Git Bash):
+  Claude Code's JSON from `$input` in POSIX shells and Git Bash). If `ccc` is unavailable,
+  `jq` reads the session ID so the snippet can print the link from the legacy URL file.
 
   ```sh
-  link=$(printf '%s' "$input" | ccc statusline --link-only)
-  if [ -n "$link" ]; then printf ' | %s' "$link"; fi
+  if link=$(printf '%s' "$input" | CCC_STATUSLINE_LINK="${CCC_STATUSLINE_LINK:-osc8}" ccc statusline --link-only 2>/dev/null) && [ -n "$link" ]; then
+    printf ' | %s' "$link"
+  elif sid=$(printf '%s' "$input" | jq -er '.session_id | strings | select(contains("/") or contains("\\") | not)' 2>/dev/null) &&
+       url=$(cat "$HOME/.claude-code-infinite/statusline/$sid.url" 2>/dev/null) && [ -n "$url" ]; then
+    printf ' | \033]8;;%s\033\\🌿 tree\033]8;;\033\\' "$url"
+  fi
   ```
 
 ## Claude Code auto-compaction

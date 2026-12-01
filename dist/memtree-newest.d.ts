@@ -76,7 +76,7 @@ export declare class NewestTreeLookup {
     constructor(fetchPath: NewestTreeFetch, now?: () => number, ttlMs?: number, fetchTimeoutMs?: number);
     /** Call `listener` whenever a lookup answers with a session's tree (the status line). */
     onTree(listener: (sessionId: string, tree: NewestTree) => void): void;
-    /** Call `listener` when a lookup first names a session's stable link (the status line). */
+    /** Call `listener` when a lookup changes the stable link or its size (the status line). */
     onSessionLink(listener: (sessionId: string, link: TreeLink) => void): void;
     /** The session's stable link, once any lookup named it (even before its first tree). */
     sessionLink(sessionId: string | undefined): TreeLink | undefined;
