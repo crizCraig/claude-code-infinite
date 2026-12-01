@@ -3401,7 +3401,8 @@ test("the recap ends with the session's link, when it fits Claude Code's 400-cha
       res.end(UPSTREAM_BODY);
     });
   });
-  const memtreeSrv = await mockMemtree(200, compressedOnce, pageHeaders(PAGE_URL_1, "index-a"));
+  const memtreeSrv = await mockMemtree(200, compressedOnce, { ...pageHeaders(PAGE_URL_1, "index-a"),
+    "x-polychat-memtree-source-tokens": "950000" });
   const memtree = new MemtreeClient({ baseUrl: memtreeSrv.origin, apiKey: "k" });
   const proxy = await startProxy({ memtree, upstreamOrigin: upstream.origin });
   const headers = { "x-claude-code-session-id": "session-1" };
@@ -3414,11 +3415,15 @@ test("the recap ends with the session's link, when it fits Claude Code's 400-cha
     const withLink = await postRecap(proxy.port, headers);
     // Ends with a newline so Claude Code's "(disable recaps in /config)" hint
     // starts its own line instead of trailing the URL.
-    assert.equal(withLink.text, `${recapText}\n• MemTree\n  ${PAGE_URL_1} ↗\n`);
+    assert.equal(withLink.text, `${recapText}\n• MemTree\n  950k · ${PAGE_URL_1} ↗\n`);
     assert.ok(!withLink.text.includes("cc-infinite-notice"), "no marker in UI-only text");
     assert.match(withLink.body, /"index":1/, "appended as its own block after the recap");
     assert.ok(withLink.body.trimEnd().endsWith('data: {"type":"message_stop"}'), "stream still ends properly");
     assert.equal(seen.at(-1), "identity", "recap stream fetched uncompressed so it can be edited");
+
+    const plainLink = `\n• MemTree\n  ${PAGE_URL_1} ↗\n`;
+    recapText = "x".repeat(400 - plainLink.length);
+    assert.equal((await postRecap(proxy.port, headers)).text, recapText + plainLink);
 
     // Too long to fit: skipped rather than clipped mid-URL.
     recapText = "x".repeat(380);
@@ -4560,7 +4565,7 @@ test("GET /memtree/current[.json]: pages stay scoped to their sessions", async (
       return;
     }
     req.on("end", () => {
-      res.writeHead(200, { "content-type": "application/json", ...pageHeaders(PAGE_URL_1, "index-a") });
+      res.writeHead(200, { "content-type": "application/json", ...pageHeaders(PAGE_URL_1, "index-a"), "x-polychat-memtree-source-tokens": "950000" });
       res.end(JSON.stringify(compressedOnce));
     });
   });
@@ -4589,7 +4594,7 @@ test("GET /memtree/current[.json]: pages stay scoped to their sessions", async (
     const pointer = await (await get("/memtree/current?session=session-1")).json();
     assert.deepEqual(pointer, {
       id: "ea18af90658b",
-      url: PAGE_URL_1,
+      url: PAGE_URL_1, size: 950000,
       index: "index-a",
       session_id: "session-1",
       compressed: true,
@@ -4605,6 +4610,7 @@ test("GET /memtree/current[.json]: pages stay scoped to their sessions", async (
     const page = await get("/memtree/current.json?session=session-1");
     assert.equal(page.status, 200);
     assert.equal(page.headers.get("x-memtree-page"), PAGE_URL_1);
+    assert.equal(page.headers.get("x-memtree-source-tokens"), "950000");
     assert.deepEqual((await page.json()).nodes, [{ id: 0, s: "root", k: [] }]);
     assert.deepEqual(pageGets, ["/usage/memtree/ea18af90658b.json"]);
   } finally {
@@ -4986,6 +4992,26 @@ test("402 payment becomes shown only when hook claims it, then later turns stay 
     upstream.close();
     memtreeSrv.close();
   }
+});
+
+test("a queued payment notice keeps the tree and size it was queued with", async t => {
+  let item = sessionsItem("session-1", NEWEST_REQUEST_ID, 950000);
+  const { lookup } = await newestLookup(() => ({ sessions: [item] }));
+  const upstream = await mockUpstream();
+  const server = await mockMemtree(402, { detail: PAYMENT_DETAIL });
+  const proxy = await startProxy({ newestTrees: lookup, upstreamOrigin: upstream.origin,
+    memtree: new MemtreeClient({ baseUrl: server.origin, apiKey: "k" }) });
+  t.after(() => { proxy.close(); server.close(); upstream.close(); });
+  await lookup.settle("session-1");
+  await armMainTurn(proxy, "turn two");
+  await postSessionMessages(proxy.port, followupTurn("turn two"));
+  item = sessionsItem("session-1", OTHER_REQUEST_ID, 9200000);
+  lookup.invalidate("session-1");
+  await lookup.settle("session-1");
+  const delivered = await postHook(proxy, displayHook({ final: true, session_id: "other" }));
+  const text = stripAnsi(delivered.body.hookSpecificOutput.displayContent);
+  assert.ok(text.includes(`950k\n  ${NEWEST_URL}`), text);
+  assert.doesNotMatch(text, /9\.2M/);
 });
 
 test("402 notice carries the server's checkout link tagged source=ccc", async () => {
@@ -11089,13 +11115,13 @@ const OTHER_REQUEST_ID = "0badc0de-1111-4222-8333-444455556666";
 const OTHER_URL = `https://app.polychat.co/usage/memtree/${OTHER_REQUEST_ID}-v3-own`;
 
 /** A `/v1/memtree/sessions` item: `requestId` is that session's newest tree. */
-const sessionsItem = (sessionId, requestId) => ({
+const sessionsItem = (sessionId, requestId, source_tokens) => ({
   id: sessionId,
   kind: "claude_code_session",
   session_id: sessionId,
   title: "a session whose notes quote session-1",
   latest_tree: {
-    request_id: requestId,
+    request_id: requestId, source_tokens,
     ref: `${requestId}-v3-own`,
     links: { url: `https://app.polychat.co/usage/memtree/${requestId}-v3-own` },
   },
@@ -11108,7 +11134,7 @@ async function newestLookup(answer, now) {
   const lookup = new NewestTreeLookup(async (path) => {
     const q = new URL(path, "http://x").searchParams.get("q");
     asked.push(q);
-    const a = answer(q);
+    const a = await answer(q);
     if (typeof a === "number") return { status: a, body: Buffer.from('{"detail":"Not Found"}') };
     return { status: 200, body: Buffer.from(JSON.stringify(a)) };
   }, now);
@@ -11160,7 +11186,7 @@ test(`/memtree-view opens its one link in the browser when the CLI allows it (${
   const upstream = await mockUpstream();
   const memtreeSrv = await mockMemtree(200, compressedOnce, pageHeaders(PAGE_URL_1, "index-a"));
   const memtree = new MemtreeClient({ baseUrl: memtreeSrv.origin, apiKey: "k" });
-  const { lookup } = await newestLookup(() => ({ sessions: [sessionsItem("session-1", NEWEST_REQUEST_ID)] }));
+  const { lookup } = await newestLookup(() => ({ sessions: [sessionsItem("session-1", NEWEST_REQUEST_ID, 9200000)] }));
   const opened = [];
   const proxy = await startProxy({
     memtree, upstreamOrigin: upstream.origin, newestTrees: lookup,
@@ -11177,7 +11203,7 @@ test(`/memtree-view opens its one link in the browser when the CLI allows it (${
     await postSessionMessages(proxy.port, followupTurn("turn two"));
     await lookup.settle("session-1");
     const view = await submit("/ccc:memtree-view");
-    assert.equal(stripAnsi(view.body.reason), `• MemTree\n  ${NEWEST_URL} ↗`);
+    assert.equal(stripAnsi(view.body.reason), `• MemTree\n  9.2M · ${NEWEST_URL} ↗`);
     // The bare URL, never the OSC 8 escape the terminal line carries.
     assert.deepEqual(opened, [NEWEST_URL]);
 
@@ -11360,11 +11386,11 @@ test("a resumed session links its newest tree, while MCP resumes from the stored
   store.put("session-1", { url: PAGE_URL_1, index: "index-a", compressed: true });
   const upstream = await mockUpstream();
   const memtree = new MemtreeClient({ baseUrl: "http://127.0.0.1:1", apiKey: "k" });
-  const { lookup } = await newestLookup((q) => ({ sessions: [sessionsItem(q, NEWEST_REQUEST_ID)] }));
+  const { lookup } = await newestLookup((q) => ({ sessions: [sessionsItem(q, NEWEST_REQUEST_ID, 9200000)] }));
   const proxy = await startProxy({ memtree, upstreamOrigin: upstream.origin, memtreeLinkStore: store, newestTrees: lookup });
   try {
     const resumed = await postHook(proxy, { hook_event_name: "SessionStart", source: "resume" });
-    assert.equal(stripAnsi(resumed.body.systemMessage), trailerNew(NEWEST_URL));
+    assert.equal(stripAnsi(resumed.body.systemMessage), trailerNew(`9.2M · ${NEWEST_URL}`));
     assert.equal(await getCurrentId(proxy, "session-1"), "ea18af90658b");
   } finally {
     proxy.close();
@@ -11372,14 +11398,32 @@ test("a resumed session links its newest tree, while MCP resumes from the stored
   }
 });
 
+test("compression replay keeps only the size accompanying the selected URL", async t => {
+  for (const headerUrl of [PAGE_URL_1, undefined]) {
+    const server = await mockMemtree(200, { ...compressedOnce, memtreeUrl: PAGE_URL_2 }, {
+      ...(headerUrl && { "x-polychat-memtree-url": headerUrl }), "x-polychat-memtree-source-tokens": "950000",
+    });
+    t.after(() => server.close());
+    const client = new MemtreeClient({ baseUrl: server.origin, apiKey: "k" });
+    const compress = () => client.compress("same-history", followupTurn("again"), 200000);
+    const answer = await compress();
+    assert.equal(answer.memtreeUrl, headerUrl ?? PAGE_URL_2);
+    assert.deepEqual(answer.memtreePage, headerUrl ? { url: headerUrl, size: 950000 } : { url: PAGE_URL_2 });
+    assert.equal(await compress(), answer);
+  }
+});
+
 test("the status line's link file follows the session's page, then its newest tree", async () => {
   const { StatusLinkFiles, readStatusLink } = await import("../dist/status-link.js");
+  const { linkSegment } = await import("../dist/statusline.js");
   const fs = await import("node:fs");
   const os = await import("node:os");
   const pathMod = await import("node:path");
   const dir = fs.mkdtempSync(pathMod.join(os.tmpdir(), "ccc-statusline-"));
   const upstream = await mockUpstream();
-  const memtreeSrv = await mockMemtree(200, compressedOnce, pageHeaders(PAGE_URL_1, "index-a"));
+  const memtreeSrv = await mockMemtree(200, compressedOnce, {
+    ...pageHeaders(PAGE_URL_1, "index-a"), "x-polychat-memtree-source-tokens": "950000",
+  });
   const memtree = new MemtreeClient({ baseUrl: memtreeSrv.origin, apiKey: "k" });
   // The newest-tree lookup answers only once asked to (the server's slow sessions query).
   let release;
@@ -11393,17 +11437,22 @@ test("the status line's link file follows the session's page, then its newest tr
   });
   const proxy = await startProxy({ memtree, upstreamOrigin: upstream.origin, newestTrees: lookup,
     statusLinks: new StatusLinkFiles(dir) });
+  const renderEnv = { CCC_STATUSLINE_LINK: "url" };
   try {
     assert.equal(readStatusLink("session-1", dir), undefined);
     await armMainTurn(proxy, "turn two", "prompt-1");
     await postSessionMessages(proxy.port, followupTurn("turn two"));
     assert.equal(readStatusLink("session-1", dir), PAGE_URL_1, "the compress answer's page");
+    assert.equal(linkSegment("session-1", renderEnv, dir),
+      `950k · ${PAGE_URL_1}`);
     release();
     for (let i = 0; i < 50 && readStatusLink("session-1", dir) !== NEWEST_URL; i++) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     assert.equal(readStatusLink("session-1", dir), NEWEST_URL,
       "the background lookup's newest tree, with no turn ending");
+    assert.equal(linkSegment("session-1", renderEnv, dir), NEWEST_URL,
+      "the new tree did not report a size; never reuse the compress page's count");
   } finally {
     proxy.close();
     upstream.close();
@@ -11487,13 +11536,13 @@ test("a blank status line clears a previous render", async t => {
   assert.equal(render(), NEWEST_URL);
   fs.unlinkSync(path.join(dir, "session-1.url"));
   assert.equal(render(), "");
-  files.write("session-1", NEWEST_URL);
+  files.write("session-1", { url: NEWEST_URL });
   assertStopLink(await stop());
 });
 
 test("another session's heartbeat keeps the Stop link", async t => {
   const { stop, files, render } = await heartbeatProxy(t);
-  files.write("another", NEWEST_URL);
+  files.write("another", { url: NEWEST_URL });
   assert.equal(render("another"), NEWEST_URL);
   assertStopLink(await stop());
 });
@@ -11546,15 +11595,19 @@ test("the status line links the session's stable page once the server names one"
   const memtree = new MemtreeClient({ baseUrl: memtreeSrv.origin, apiKey: "k" });
   const stable = "https://staging.example/m/sessions/session-1";
   const { lookup } = await newestLookup((q) => ({
-    sessions: [{ ...sessionsItem(q, NEWEST_REQUEST_ID), links: { url: stable } }] }));
+    sessions: [{ ...sessionsItem(q, NEWEST_REQUEST_ID, 9200000), links: { url: stable, source_tokens: 950000 } }] }));
   const proxy = await startProxy({ memtree, upstreamOrigin: upstream.origin, newestTrees: lookup,
-    statusLinks: new StatusLinkFiles(dir) });
+    memtreeLinkPlacement: "stop", statusLinks: new StatusLinkFiles(dir) });
   try {
     await armMainTurn(proxy, "turn two", "prompt-1");
     await postSessionMessages(proxy.port, followupTurn("turn two"));
     for (let i = 0; i < 50 && readStatusLink("session-1", dir) !== stable; i++) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
+    const { linkSegment } = await import("../dist/statusline.js");
+    assert.equal(linkSegment("session-1", { CCC_STATUSLINE_LINK: "url" }, dir), `950k · ${stable}`);
+    const stop = await postHook(proxy, stopHook("prompt-1"));
+    assert.ok(stripAnsi(stop.body.systemMessage).includes(`9.2M · ${NEWEST_URL}`));
     assert.equal(readStatusLink("session-1", dir), stable,
       "the server's stable session link, not the pinned tree that goes stale");
   } finally {
@@ -11562,6 +11615,31 @@ test("the status line links the session's stable page once the server names one"
     upstream.close();
     memtreeSrv.close();
   }
+});
+
+test("an invalidated lookup still publishes its bare stable URL when the replacement fails", async t => {
+  const { files, render } = statuslineFixture(t);
+  const stable = "https://staging.example/m/sessions/session-1";
+  const first = deferred();
+  const { lookup, asked } = await newestLookup(async q => {
+    if (asked.length > 1) return 503;
+    await first.promise;
+    return { sessions: [{ ...sessionsItem(q, NEWEST_REQUEST_ID, 9200000),
+      links: { url: stable, source_tokens: 950000 } }] };
+  });
+  const upstream = await mockUpstream();
+  const server = await mockMemtree(200, compressedOnce, pageHeaders(PAGE_URL_1, "index-a"));
+  const proxy = await startProxy({ upstreamOrigin: upstream.origin, newestTrees: lookup,
+    statusLinks: files, memtree: new MemtreeClient({ baseUrl: server.origin, apiKey: "k" }) });
+  t.after(() => { first.resolve(); proxy.close(); server.close(); upstream.close(); });
+  lookup.peek("session-1");
+  await armMainTurn(proxy, "turn two");
+  await postSessionMessages(proxy.port, followupTurn("turn two"));
+  assert.equal(render(), PAGE_URL_1);
+  first.resolve();
+  assert.deepEqual(await lookup.current("session-1"), { answered: false });
+  assert.equal(asked.length, 2);
+  assert.equal(render(), stable);
 });
 
 test("the status line keeps the session's stable link when a later lookup fails", async () => {
@@ -11599,25 +11677,27 @@ test("the status line keeps the session's stable link when a later lookup fails"
 test("a resumed session keeps the stable link its status-line file already holds", async () => {
   // Codex r8 P2: after a restart the caches are empty; a failed lookup must not put the
   // stored pinned page back over the stable link.
-  const { StatusLinkFiles, readStatusLink } = await import("../dist/status-link.js");
+  const { StatusLinkFiles } = await import("../dist/status-link.js");
   const { MemtreeLinkStore } = await import("../dist/memtree-links.js");
   const fs = await import("node:fs");
   const os = await import("node:os");
   const pathMod = await import("node:path");
   const dir = fs.mkdtempSync(pathMod.join(os.tmpdir(), "ccc-statusline-"));
   const stable = "https://staging.example/m/sessions/session-1";
-  new StatusLinkFiles(dir).write("session-1", stable);
+  new StatusLinkFiles(dir).write("session-1", { url: stable });
   const store = new MemtreeLinkStore(pathMod.join(dir, "links.json"));
-  store.put("session-1", { url: PAGE_URL_1, index: "index-a", compressed: true });
+  store.put("session-1", { url: PAGE_URL_1, size: 950000, index: "index-a", compressed: true });
   const upstream = await mockUpstream();
   const memtree = new MemtreeClient({ baseUrl: "http://127.0.0.1:1", apiKey: "k" });
   const { lookup } = await newestLookup(() => 503);
   const proxy = await startProxy({ memtree, upstreamOrigin: upstream.origin, memtreeLinkStore: store,
     newestTrees: lookup, statusLinks: new StatusLinkFiles(dir) });
   try {
-    await postHook(proxy, { hook_event_name: "SessionStart", source: "resume" });
+    const start = await postHook(proxy, { hook_event_name: "SessionStart", source: "resume" });
+    assert.ok(stripAnsi(start.body.systemMessage).includes(`950k · ${PAGE_URL_1}`));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(readStatusLink("session-1", dir), stable);
+    const { linkSegment } = await import("../dist/statusline.js");
+    assert.equal(linkSegment("session-1", { CCC_STATUSLINE_LINK: "url" }, dir), stable);
   } finally {
     proxy.close();
     upstream.close();
@@ -11662,7 +11742,7 @@ test("a persisted stable link gives way once this server answers without one", a
   const os = await import("node:os");
   const pathMod = await import("node:path");
   const dir = fs.mkdtempSync(pathMod.join(os.tmpdir(), "ccc-statusline-"));
-  new StatusLinkFiles(dir).write("session-1", "https://old.example/m/sessions/session-1");
+  new StatusLinkFiles(dir).write("session-1", { url: "https://old.example/m/sessions/session-1" });
   const upstream = await mockUpstream();
   const memtree = new MemtreeClient({ baseUrl: "http://127.0.0.1:1", apiKey: "k" });
   const { lookup } = await newestLookup((q) => ({ sessions: [sessionsItem(q, NEWEST_REQUEST_ID)] }));
@@ -11687,7 +11767,7 @@ test("a persisted stable link gives way when this server answers with no tree an
   const os = await import("node:os");
   const pathMod = await import("node:path");
   const dir = fs.mkdtempSync(pathMod.join(os.tmpdir(), "ccc-statusline-"));
-  new StatusLinkFiles(dir).write("session-1", "https://old.example/m/sessions/session-1");
+  new StatusLinkFiles(dir).write("session-1", { url: "https://old.example/m/sessions/session-1" });
   const upstream = await mockUpstream();
   const memtree = new MemtreeClient({ baseUrl: "http://127.0.0.1:1", apiKey: "k" });
   const { lookup } = await newestLookup((q) => ({ sessions: [{ ...sessionsItem(q, "x"), latest_tree: null }] }));

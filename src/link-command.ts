@@ -14,7 +14,7 @@
  * goes to stderr.
  */
 import { CLIENT_NAME, CLIENT_VERSION } from "./memtree.js";
-import { SESSION_ID, validatedTreeUrl } from "./memtree-newest.js";
+import { SESSION_ID, latestTreeLink } from "./memtree-newest.js";
 
 /** The whole lookup, every page included, gives up after this long. */
 export const LINK_TIMEOUT_MS = 5_000;
@@ -46,6 +46,7 @@ export interface SessionLink {
   session_id: string;
   url: string;
   tree: string;
+  source_tokens?: number;
   /** The session's last activity (the listing has no tree time; the tree may trail it). */
   updated_at: string | null;
 }
@@ -171,19 +172,19 @@ async function fetchSessionsPage(
 
 function linkFromItem(item: NonNullable<SessionsPage["sessions"][number]>): Lookup {
   const tree = item.latest_tree as
-    | { request_id?: unknown; ref?: unknown; links?: { url?: unknown } }
+    | { request_id?: unknown; ref?: unknown; source_tokens?: unknown; links?: { url?: unknown } }
     | null
     | undefined;
   if (!tree) return { kind: "none", reason: "no-tree" };
-  const raw = typeof tree.links?.url === "string" ? tree.links.url : undefined;
-  const url = raw ? validatedTreeUrl(raw) : undefined;
-  if (!url) return { kind: "error", message: "the server sent no usable tree URL" };
+  const page = latestTreeLink(tree);
+  if (!page) return { kind: "error", message: "the server sent no usable tree URL" };
   const ref = typeof tree.ref === "string" && tree.ref ? tree.ref : tree.request_id;
   return {
     kind: "found",
     link: {
       session_id: String(item.session_id),
-      url,
+      url: page.url,
+      source_tokens: page.size,
       tree: typeof ref === "string" ? ref : "",
       updated_at: typeof item.last_at === "string" ? item.last_at : null,
     },

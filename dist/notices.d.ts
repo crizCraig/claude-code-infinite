@@ -7,6 +7,7 @@
  * integrations can be cleaned safely. The marker is therefore a stable legacy
  * contract and must not change.
  */
+import { type TreeLink } from "./tree-tokens.js";
 import type { Message } from "./turns.js";
 import { type UpdateAvailable } from "./update-check.js";
 export declare const NOTICE_OPEN = "<cc-infinite-notice>";
@@ -24,14 +25,14 @@ export declare const COMPRESSED_NOTICE = "\u2713 MemTree \u00B7 conversation opt
  * Without both counts, or when "after" is not smaller, the plain line.
  */
 export declare function compressedTotalsText(originalTokens: number | undefined, compressedTokens: number | undefined): string;
-export declare function compressedNoticeText(memtreeUrl?: string): string;
+export declare function compressedNoticeText(page?: TreeLink): string;
 /**
  * The trailer under a finished assistant message naming the newest MemTree
  * page for the conversation, plain-text form. The hook renderer styles the
  * label green the first time an index is shown and dim afterwards, with the
  * URL bare either way.
  */
-export declare function memtreeTrailerText(memtreeUrl: string, note?: string): string;
+export declare function memtreeTrailerText(page: TreeLink, note?: string): string;
 /** Trailer qualifier: the index is built, but the conversation still fits the budget and went out whole. */
 export declare const NOT_COMPRESSED_NOTE = "/memtree-compact to compact session";
 /** @deprecated Present only to recognize old notice copy in callers/tests. */
@@ -120,7 +121,7 @@ export declare const RECAP_MAX_CHARS = 400;
  * " (disable recaps in /config)" to the recap text, which would otherwise land
  * on the URL's line and read as part of the MemTree note.
  */
-export declare function recapLinkText(link: string, streamedTextChars: number, note?: string): string | undefined;
+export declare function recapLinkText(link: TreeLink, streamedTextChars: number, note?: string): string | undefined;
 /** content_block_start/delta/stop triple for a notice text block. */
 export declare function noticeBlockEvents(index: number, noticeText: string): string;
 /**

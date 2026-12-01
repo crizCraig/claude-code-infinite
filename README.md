@@ -274,13 +274,16 @@ kitty, VS Code, JetBrains, Windows Terminal); elsewhere you get the plain URL.
 ### MemTree link in the status line
 
 `ccc` keeps each session's MemTree link in
-`~/.claude-code-infinite/statusline/<session id>.url`. On servers that offer it, that is the
-session's stable link (`/m/sessions/<session id>`, yours only: it opens the session's newest
+`~/.claude-code-infinite/statusline/<session id>.url`. Existing scripts can keep reading
+that file. The adjacent JSON record supplies the size when its URL matches the file.
+On servers that offer it, the URL is the session's stable link (`/m/sessions/<session id>`, yours only: it opens the session's newest
 tree with its newest messages, so it never goes stale; to share a tree with someone, use the
 page's Share control, not this link); otherwise the newest tree's link,
 updated in the background as trees finish. Claude Code's status line can show it as a clickable `🌿 tree` (the plain URL in
 terminals without OSC 8 links; `CCC_STATUSLINE_LINK=url` or `osc8` forces either). The status
-line reads that file, so it never waits on the server. While the status line uses it,
+line reads local files, so it never waits on the server. When the server supplies a size for
+that URL, the label shows the estimated source tokens (for example, `🌿 tree · 9.2M`).
+While the status line uses it,
 `ccc` refreshes the link about once a minute; with a status-line script `ccc` can't see in
 settings.json, set `CCC_STATUSLINE_REFRESH=1` (otherwise it refreshes at prompts and turn
 ends). Stop omits the routine link only when `ccc statusline` printed the current tree URL
@@ -301,10 +304,16 @@ broken status line keeps the Stop fallback. The first tree is always announced.
   original back; run it before uninstalling ccc. `ccc statusline install` adds it again. Not
   on Windows yet (Claude Code runs status lines in Git Bash there): use the snippet.
 - **Manage it yourself:** add this to the end of your own status-line command (it reads
-  Claude Code's JSON from `$input`, as most status lines do; needs `jq`):
+  Claude Code's JSON from `$input` in POSIX shells and Git Bash). If `ccc` is unavailable,
+  `jq` reads the session ID so the snippet can print the link from the legacy URL file.
 
   ```sh
-  link=$(cat ~/.claude-code-infinite/statusline/"$(echo "$input" | jq -r .session_id)".url 2>/dev/null); [ -n "$link" ] && printf ' | \033]8;;%s\033\\🌿 tree\033]8;;\033\\' "$link"
+  if link=$(printf '%s' "$input" | CCC_STATUSLINE_LINK="${CCC_STATUSLINE_LINK:-osc8}" ccc statusline --link-only 2>/dev/null) && [ -n "$link" ]; then
+    printf ' | %s' "$link"
+  elif sid=$(printf '%s' "$input" | jq -er '.session_id | strings | select(contains("/") or contains("\\") | not)' 2>/dev/null) &&
+       url=$(cat "$HOME/.claude-code-infinite/statusline/$sid.url" 2>/dev/null) && [ -n "$url" ]; then
+    printf ' | \033]8;;%s\033\\🌿 tree\033]8;;\033\\' "$url"
+  fi
   ```
 
 ## Claude Code auto-compaction

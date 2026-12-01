@@ -23,6 +23,7 @@
  * logged.
  */
 import fs from "node:fs";
+import type { TreeLink } from "./tree-tokens.js";
 import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { getConfigDir } from "./config.js";
@@ -48,8 +49,7 @@ export interface PersistedPrefix {
 }
 
 /** The MemTree page the prefix's memory came from (memory-source pointer). */
-export interface PersistedSource {
-  url: string;
+export interface PersistedSource extends TreeLink {
   index: string;
   compressed: boolean;
 }

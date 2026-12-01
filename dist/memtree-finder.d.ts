@@ -44,6 +44,7 @@ export interface FinderSession {
     latest_tree?: {
         request_id: string;
         ref?: string;
+        source_tokens?: number;
         links?: FinderTreeLinks;
         times?: unknown;
     } | null;

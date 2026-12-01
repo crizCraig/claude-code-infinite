@@ -50,6 +50,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { TreeLink } from "./tree-tokens.js";
 import {
   FINDER_SEARCH_DEFAULT_LIMIT,
   FINDER_SEARCH_MAX_LIMIT,
@@ -466,10 +467,9 @@ export interface MemtreeMcpDeps {
   now?: () => number;
 }
 
-interface CurrentPage {
+interface CurrentPage extends TreeLink {
   session_id?: string;
   id: string;
-  url: string;
 }
 
 /** A request id in either spelling (UUID or the short leading-hex form). */

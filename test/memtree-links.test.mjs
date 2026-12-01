@@ -12,9 +12,11 @@ test("store keeps the newest page per session, bounded, and survives a new proce
   const file = tmpFile();
   const store = new MemtreeLinkStore(file, 2);
   assert.equal(store.get("s1"), undefined);
-  store.put("s1", { url: "https://x/m/1", index: "i1", compressed: false });
+  store.put("s1", { url: "https://x/m/1", size: 950000, index: "i1", compressed: false });
+  assert.equal(new MemtreeLinkStore(file).get("s1").size, 950000);
   store.put("s1", { url: "https://x/m/2", index: "i2", compressed: true });
   assert.equal(new MemtreeLinkStore(file, 2).get("s1").url, "https://x/m/2");
+  assert.equal(new MemtreeLinkStore(file).get("s1").size, undefined);
   store.put("s2", { url: "https://x/m/3", index: "i3", compressed: true });
   store.put("s3", { url: "https://x/m/4", index: "i4", compressed: true });
   const reread = new MemtreeLinkStore(file, 2);

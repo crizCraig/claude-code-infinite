@@ -10,11 +10,11 @@
  * never break a request or a hook.
  */
 import fs from "node:fs";
+import type { TreeLink } from "./tree-tokens.js";
 import path from "node:path";
 import { getConfigDir } from "./config.js";
 
-export interface StoredMemtreeLink {
-  url: string;
+export interface StoredMemtreeLink extends TreeLink {
   index: string;
   compressed: boolean;
   updatedAt: string;

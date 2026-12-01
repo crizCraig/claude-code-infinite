@@ -16,6 +16,7 @@
  * amplify identical HTTP calls, and budget-changing inputs never reuse a
  * stale compression result.
  */
+import { type TreeLink } from "./tree-tokens.js";
 import { type FinalReplyReader } from "./final-index.js";
 import type { MessageTimes, MessageUsage } from "./transcript-usage.js";
 import type { RequestLogSink } from "./reqlog.js";
@@ -202,6 +203,8 @@ export interface CompressResult {
      * sent one. `.json` on the same path is the machine-readable tree.
      */
     memtreeUrl?: string;
+    /** The same page with its optional stored source size. */
+    memtreePage?: TreeLink;
     /**
      * The completed index this turn was compressed against
      * (`X-Polychat-Memtree-Index`); absent on index-only acks and servers that

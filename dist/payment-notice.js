@@ -13,6 +13,7 @@
  * every turn.
  */
 import { sanitizeNoticeDetail } from "./notices.js";
+import { tokenLabel } from "./tree-tokens.js";
 import { customPricingInstructions, extractPaymentUrl, FALLBACK_SUBSCRIBE_URL, withCheckoutSource, } from "./payment-gate.js";
 /**
  * Re-show interval. Long enough that a busy session sees it a couple of times
@@ -53,15 +54,17 @@ export function pausedCompactionText(detail, styleUrl) {
  * The notice lines. URLs sit alone on indented lines (bare, so the terminal's
  * linkifier gets a clean link); the hook renderer styles only the text lines.
  */
-export function paymentNoticeText(detail, memtreeUrl, options = {}) {
+export function paymentNoticeText(detail, page, options = {}) {
     const support = customPricingInstructions(detail);
     const lines = support ? [`⚠ ${MEMTREE_PAUSED}. ${support}`] : [PAYMENT_PAUSED_HEADLINE, `  ${subscribeUrlFromDetail(detail)}`];
     const account = sanitizeNoticeDetail(detail.split(/[\r\n]/, 1)[0] ?? "");
     lines.push(options.overBudget ? PAYMENT_OVER_BUDGET_LINE : PAYMENT_CONTINUES_LINE);
     if (account)
         lines.push(account);
-    if (memtreeUrl)
-        lines.push(PAYMENT_PAGE_LABEL, `  ${memtreeUrl}`);
+    if (page) {
+        const size = tokenLabel(page.size);
+        lines.push(size ? `${PAYMENT_PAGE_LABEL} · ${size}` : PAYMENT_PAGE_LABEL, `  ${page.url}`);
+    }
     return lines.join("\n");
 }
 /**

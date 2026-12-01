@@ -239,6 +239,16 @@ test("status-link files and refreshes match v1.0.38, including manual snippets a
       else assert.doesNotMatch(stderr, /status-link-file/);
     });
   }
+  await t.test("interactive exit prints only the resume hint even with a sized tree", async () => {
+    const url = "https://example.org/m/ea18af90658b";
+    session.latest_tree = { request_id: "ea18af90658b", links: { url }, source_tokens: 9200000 };
+    const { code, stdout, stderr } = await runCcc([], { ...env, CCC_MEMTREE_LINK: "turn" },
+      { sessionScript: resumeAndMessagesScript, authStatus: { loggedIn: false } },
+      ["--import", "data:text/javascript,process.stdin.isTTY=process.stdout.isTTY=true"]);
+    assert.equal(code, 0, stderr);
+    assert.match(stripAnsi(stdout), /Resume with MemTree:\nccc local --resume session-1\s*$/);
+    assert.ok(!stdout.includes(url) && !stdout.includes(sessionUrl));
+  });
 });
 
 test("Windows reports a skipped wrapper once on interactive stderr and stays quiet about it in print mode", {

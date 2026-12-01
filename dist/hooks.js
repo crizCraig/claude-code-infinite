@@ -8,6 +8,7 @@
  * that never render text (for example, a tool-only response).
  */
 import { CLAUDE_PID_HEADER } from "./host-session.js";
+import { countedLink } from "./tree-tokens.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -136,6 +137,11 @@ process.stdin.on("end", async () => {
   } catch {}
 });
 `;
+function noticePage(input) {
+    if ("url" in input)
+        return input;
+    return { key: input.key, url: input.link, note: input.note };
+}
 /** Respect explicit monochrome settings and Node's platform color detection. */
 export function terminalSupportsColor(env = process.env, stream = process.stdout) {
     if (Object.prototype.hasOwnProperty.call(env, "NO_COLOR"))
@@ -221,9 +227,10 @@ export class NoticeDeliveryQueue {
      * before any new turn. Marks the key as shown, so the next trailer under a
      * message renders dim (unchanged) rather than green (new).
      */
-    resumeLine(link, sessionId) {
+    resumeLine(input, sessionId) {
+        const link = noticePage(input);
         this.deliveryFor(sessionId).trailer = link.key;
-        this.deliveryFor(sessionId).trailerUrl = link.link;
+        this.deliveryFor(sessionId).trailerUrl = link.url;
         this.deliveryFor(sessionId).link = link.key;
         return this.linkNotice(this.newLinkLabel(), link);
     }
@@ -408,10 +415,10 @@ export class NoticeDeliveryQueue {
         const first = this.isFirstLink(sessionId);
         const delivered = this.deliveryFor(sessionId);
         delivered.link = link.key;
-        delivered.successPage = noticePageIdentity(link.link);
+        delivered.successPage = noticePageIdentity(link.url);
         delivered.trailer = link.key;
-        delivered.trailerUrl = link.link;
-        const below = first ? this.firstTreeNotice(link.link, sessionId) : urlLine(link.link);
+        delivered.trailerUrl = link.url;
+        const below = first ? this.firstTreeNotice(link, sessionId) : urlLine(countedLink(link));
         return `${this.styleSuccess(text)}\n${below}`;
     }
     /** No link has been shown for this session yet, and the first-tree intro is on. */
@@ -425,8 +432,9 @@ export class NoticeDeliveryQueue {
         if (!this.link)
             return undefined;
         try {
-            const link = this.link(sessionId);
-            return link?.link && link.key ? link : undefined;
+            const input = this.link(sessionId);
+            const link = input && noticePage(input);
+            return link?.url && link.key ? link : undefined;
         }
         catch {
             return undefined;
@@ -434,16 +442,8 @@ export class NoticeDeliveryQueue {
     }
     /** The link if its key changed since last shown, without marking it. Resolver failures never break a hook. */
     resolveLink(sessionId) {
-        if (!this.link)
-            return undefined;
-        let link;
-        try {
-            link = this.link(sessionId);
-        }
-        catch {
-            return undefined;
-        }
-        return link?.link && link.key && link.key !== this.deliveryFor(sessionId).link ? link : undefined;
+        const link = this.currentLink(sessionId);
+        return link && link.key !== this.deliveryFor(sessionId).link ? link : undefined;
     }
     /**
      * The trailer line for this session, or undefined when there is no link.
@@ -456,27 +456,28 @@ export class NoticeDeliveryQueue {
             return undefined;
         let link;
         try {
-            link = this.trailer(sessionId);
+            const input = this.trailer(sessionId);
+            link = input && noticePage(input);
         }
         catch {
             return undefined;
         }
-        if (!link?.link || !link.key)
+        if (!link?.url || !link.key)
             return undefined;
         const delivered = this.deliveryFor(sessionId);
-        if (this.trailerPlacement === "turn" && delivered.successPage === noticePageIdentity(link.link))
+        if (this.trailerPlacement === "turn" && delivered.successPage === noticePageIdentity(link.url))
             return undefined;
-        const isNew = link.key !== delivered.trailer && link.link !== delivered.trailerUrl;
+        const isNew = link.key !== delivered.trailer && link.url !== delivered.trailerUrl;
         // "turn": one line per user turn, and only when the index changed.
         if (this.trailerPlacement === "turn" && !isNew)
             return undefined;
         const first = this.isFirstLink(sessionId);
-        if (!first && statusLineShows?.(link.link))
+        if (!first && statusLineShows?.(link.url))
             return undefined;
         delivered.trailer = link.key;
-        delivered.trailerUrl = link.link;
+        delivered.trailerUrl = link.url;
         if (first)
-            return this.firstTreeNotice(link.link, sessionId);
+            return this.firstTreeNotice(link, sessionId);
         const label = isNew ? this.newLinkLabel() : this.styleDim(LINK_LABEL);
         return this.linkNotice(label, link);
     }
@@ -488,11 +489,11 @@ export class NoticeDeliveryQueue {
      * The session's first tree: bold leaf title, the value in one line, the
      * URL below; for the user's first tree ever, one dim line on what to do.
      */
-    firstTreeNotice(url, sessionId) {
+    firstTreeNotice(link, sessionId) {
         const title = this.color
             ? `${ANSI_BOLD}${this.styleSuccess(FIRST_TREE_TITLE)}${ANSI_NORMAL_INTENSITY}`
             : FIRST_TREE_TITLE;
-        const notice = linkLines(title, url, FIRST_TREE_VALUE);
+        const notice = linkLines(title, countedLink(link), FIRST_TREE_VALUE);
         const firstEver = this.askIntro((intro) => intro.isFirstEver(sessionId)) === true;
         this.askIntro((intro) => intro.markShown(sessionId));
         return firstEver ? `${notice}\n  ${this.styleDim(FIRST_EVER_HINT)}` : notice;
@@ -508,7 +509,7 @@ export class NoticeDeliveryQueue {
     }
     /** The link notice with its note dim. */
     linkNotice(label, link) {
-        return linkLines(label, link.link, link.note && this.styleDim(link.note));
+        return linkLines(label, countedLink(link), link.note && this.styleDim(link.note));
     }
     styleDim(text) {
         return this.color ? `${ANSI_DIM}${text}${ANSI_NORMAL_INTENSITY}` : text;

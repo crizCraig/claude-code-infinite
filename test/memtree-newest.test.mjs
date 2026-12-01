@@ -43,13 +43,13 @@ test("newestTreeFrom carries the session's stable link when the server names one
   const stable = "https://staging.example/m/sessions/session-1";
   const linked = { ...item("session-1", NEW_ID), links: { url: stable } };
   assert.deepEqual(newestTreeFrom({ sessions: [linked] }, "session-1"),
-    { url: NEW_URL, key: `${NEW_ID}-v1-own`, sessionUrl: stable });
+    { url: NEW_URL, key: `${NEW_ID}-v1-own`, sessionLink: { url: stable } });
   const bad = { ...item("session-1", NEW_ID), links: { url: "javascript:alert(1)" } };
   assert.deepEqual(newestTreeFrom({ sessions: [bad] }, "session-1"),
     { url: NEW_URL, key: `${NEW_ID}-v1-own` }, "an unusable link is left out");
   for (const other of ["https://staging.example/m/abc", "https://staging.example/m/sessions/session-2"]) {
     const item2 = { ...item("session-1", NEW_ID), links: { url: other } };
-    assert.equal(newestTreeFrom({ sessions: [item2] }, "session-1").sessionUrl, undefined, other);
+    assert.equal(newestTreeFrom({ sessions: [item2] }, "session-1").sessionLink, undefined, other);
   }
 });
 
@@ -59,12 +59,40 @@ test("a session's stable link is kept even before it has a tree, and announced",
   const seen = [];
   lookup.onSessionLink((sessionId, url) => seen.push([sessionId, url]));
   assert.equal(await lookup.settle("session-1"), undefined, "no tree yet");
-  assert.equal(lookup.sessionUrl("session-1"), stable);
-  assert.deepEqual(seen, [["session-1", stable]]);
-  assert.equal(lookup.sessionUrl("session-2"), undefined);
+  assert.deepEqual(lookup.sessionLink("session-1"), { url: stable });
+  assert.deepEqual(seen, [["session-1", { url: stable }]]);
+  assert.equal(lookup.sessionLink("session-2"), undefined);
   const { lookup: other } = scripted(() => ({ sessions: [{ ...item("session-2", null), links: { url: stable } }] }));
   await other.settle("session-1");
-  assert.equal(other.sessionUrl("session-1"), undefined, "never another session's link");
+  assert.equal(other.sessionLink("session-1"), undefined, "never another session's link");
+});
+
+test("stable link refreshes replace the pair, even when only its size changes", async () => {
+  const url = "https://staging.example/m/sessions/session-1";
+  const sizes = [0, 950000, undefined];
+  const { lookup, clock } = scripted((q, call) => {
+    const row = item(q, NEW_ID);
+    row.latest_tree.source_tokens = 9200000;
+    row.links = { url, source_tokens: sizes[call] };
+    return { sessions: [row] };
+  });
+  const seen = [];
+  lookup.onSessionLink((_, link) => seen.push(link));
+  for (const pair of [{ url, size: 0 }, { url, size: 950000 }, { url }]) {
+    clock.t += NEWEST_TREE_TTL_MS;
+    assert.deepEqual((await lookup.settle("session-1")).sessionLink, pair);
+    assert.deepEqual(lookup.sessionLink("session-1"), pair);
+    assert.deepEqual(seen.at(-1), pair);
+  }
+});
+
+test("a valid stable link remains usable when the pinned page is malformed", async () => {
+  const url = "https://staging.example/m/sessions/session-1";
+  const { lookup } = scripted(() => ({ sessions: [{
+    session_id: "session-1", links: { url }, latest_tree: { request_id: NEW_ID },
+  }] }));
+  assert.equal(await lookup.settle("session-1"), undefined);
+  assert.deepEqual(lookup.sessionLink("session-1"), { url });
 });
 
 test("newestTreeFrom takes only the exact session's tree, with the server's pinned link", () => {
@@ -156,6 +184,19 @@ test("invalidate drops an in-flight answer that may predate a new compress page"
   assert.equal((await lookup.settle("session-1")).url, NEW_URL);
   assert.equal(asked.length, 2, "one replacement after the old request settles");
   assert.equal(lookup.peek("session-1").url, NEW_URL, "the overtaken answer is not stored");
+});
+
+test("invalidating a known stable link clears its size while the replacement is pending", async () => {
+  const url = "https://staging.example/m/sessions/session-1";
+  const { lookup } = scripted((q, call) => call === 0
+    ? { sessions: [{ ...item(q, OLD_ID), links: { url, source_tokens: 950000 } }] }
+    : 503);
+  await lookup.settle("session-1");
+  assert.deepEqual(lookup.sessionLink("session-1"), { url, size: 950000 });
+  lookup.invalidate("session-1");
+  assert.deepEqual(lookup.sessionLink("session-1"), { url });
+  await lookup.settle("session-1");
+  assert.deepEqual(lookup.sessionLink("session-1"), { url });
 });
 
 test("finder URLs retain their pinned namespace and served/own selection", () => {

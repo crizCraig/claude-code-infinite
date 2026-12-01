@@ -1,3 +1,4 @@
+import { type TreeLink } from "./tree-tokens.js";
 /**
  * Indexing rate assumed when the server gave no estimate: about what we tell partners
  * (polychat reports/2026-11-11_partner_traffic_sim.md, "Indexing (~40k tokens a minute)").
@@ -62,7 +63,7 @@ export interface RefusalFacts {
 export declare function refusalCause(rec: RefusalEvidence, facts: RefusalFacts): RefusalCause;
 /** The refusal's one line, ending with where the session's MemTree page is; `note`
  * (a sentence, e.g. that an agent's result waits) goes before the link. */
-export declare function refusalMessage(cause: RefusalCause, sessionLink?: string, note?: string): string;
+export declare function refusalMessage(cause: RefusalCause, sessionLink?: TreeLink, note?: string): string;
 /** "1.2M", "480k", "900": rounded for a one-line message. */
 export declare function tokensText(tokens: number): string;
 /** "3 min", "1.5 h": minutes rounded up, hours from two on. */

@@ -14,6 +14,7 @@
  */
 
 import { sanitizeNoticeDetail } from "./notices.js";
+import { tokenLabel, type TreeLink } from "./tree-tokens.js";
 import {
   customPricingInstructions,
   extractPaymentUrl,
@@ -68,14 +69,17 @@ export function pausedCompactionText(detail: string, styleUrl: (url: string) => 
  * linkifier gets a clean link); the hook renderer styles only the text lines.
  */
 export function paymentNoticeText(
-  detail: string, memtreeUrl?: string, options: { overBudget?: boolean } = {}
+  detail: string, page?: TreeLink, options: { overBudget?: boolean } = {}
 ): string {
   const support = customPricingInstructions(detail);
   const lines = support ? [`⚠ ${MEMTREE_PAUSED}. ${support}`] : [PAYMENT_PAUSED_HEADLINE, `  ${subscribeUrlFromDetail(detail)}`];
   const account = sanitizeNoticeDetail(detail.split(/[\r\n]/, 1)[0] ?? "");
   lines.push(options.overBudget ? PAYMENT_OVER_BUDGET_LINE : PAYMENT_CONTINUES_LINE);
   if (account) lines.push(account);
-  if (memtreeUrl) lines.push(PAYMENT_PAGE_LABEL, `  ${memtreeUrl}`);
+  if (page) {
+    const size = tokenLabel(page.size);
+    lines.push(size ? `${PAYMENT_PAGE_LABEL} · ${size}` : PAYMENT_PAGE_LABEL, `  ${page.url}`);
+  }
   return lines.join("\n");
 }
 

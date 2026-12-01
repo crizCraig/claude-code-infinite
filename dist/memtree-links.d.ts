@@ -1,5 +1,5 @@
-export interface StoredMemtreeLink {
-    url: string;
+import type { TreeLink } from "./tree-tokens.js";
+export interface StoredMemtreeLink extends TreeLink {
     index: string;
     compressed: boolean;
     updatedAt: string;

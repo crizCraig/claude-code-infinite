@@ -14,6 +14,7 @@
  * call opens it: those tools take the tree id as `tree`.
  */
 import { bracketedSpan, formatTime, formatTimeSpan, MissingTimeNote } from "./memtree-times.js";
+import { countedLink } from "./tree-tokens.js";
 import { ToolInputError } from "./memtree-tools.js";
 export const SESSIONS_DEFAULT_LIMIT = 20;
 export const SESSIONS_MAX_LIMIT = 100;
@@ -173,7 +174,8 @@ currentSessionId) {
         const tree = s.latest_tree;
         if (tree?.request_id) {
             const ref = tree.ref ?? tree.request_id;
-            out.push(`    latest tree: ${tree.request_id}${bracketedSpan(tree.times)}${tree.links?.url ? ` (${tree.links.url})` : ""}; ` +
+            const page = tree.links?.url && countedLink({ url: tree.links.url, size: tree.source_tokens });
+            out.push(`    latest tree: ${tree.request_id}${bracketedSpan(tree.times)}${page ? ` (${page})` : ""}; ` +
                 `browse it with read_node {"tree": "${ref}", "id": 0}, or search it with search {"tree": "${ref}", "query": …}`);
         }
     });

@@ -152,13 +152,13 @@ const pageUrl = "https://memtree.example/usage/memtree/page-1";
 const unfitResult = (pending) => {
   const content = "y".repeat(900_000);
   return { compressed: true, messages: [{ role: "user", content }],
-    flattened_messages: [{ role: "user", content }], memtreeUrl: pageUrl,
+    flattened_messages: [{ role: "user", content }], memtreePage: { url: pageUrl },
     ...(pending ? { index_pending: true } : {}) };
 };
 const fitResult = () => {
   const content = "saved memory ".repeat(200);
   return { compressed: true, messages: [{ role: "user", content }],
-    flattened_messages: [{ role: "user", content }], memtreeUrl: pageUrl,
+    flattened_messages: [{ role: "user", content }], memtreePage: { url: pageUrl },
     usage: { indexed_tokens: 220_000, raw_prompt_tokens: 230_000 } };
 };
 const toolBody = (max_tokens = 100) => JSON.stringify({ model: "claude-x", max_tokens, messages: [

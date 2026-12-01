@@ -23,7 +23,8 @@ import os from "node:os";
 import path from "node:path";
 import { getConfigDir } from "./config.js";
 import { terminalSupportsHyperlinks } from "./hooks.js";
-import { readStatusLink, recordStatuslineRender } from "./status-link.js";
+import { tokenLabel, countedLink, type TreeLink } from "./tree-tokens.js";
+import { readStatusPage, recordStatuslineRender } from "./status-link.js";
 
 /** What `install` puts in settings.json. */
 export const STATUSLINE_COMMAND = "ccc statusline";
@@ -60,15 +61,19 @@ export function statuslinePaths(env: NodeJS.ProcessEnv = process.env): Statuslin
   return { settings, saved: path.join(getConfigDir(), `statusline-${key}.json`) };
 }
 
-/** `ccc statusline [install|uninstall]`; returns the exit code. */
+/** Render the status line or manage its installation. */
 export async function statuslineMain(
   args: string[], paths = statuslinePaths(), out: (text: string) => unknown = writeStdout
 ): Promise<number> {
   const command = args[0];
   if (command === "install") return report(installStatusline(paths), out);
   if (command === "uninstall") return report(uninstallStatusline(paths), out);
+  if (command === "--link-only") {
+    if (!process.env[WRAPPED_ENV]) await out(linkSegment(sessionIdOf(await readStdin()), process.env, paths.links));
+    return 0;
+  }
   if (command !== undefined) {
-    await out("Usage: ccc statusline [install|uninstall]\n");
+    await out("Usage: ccc statusline [install|uninstall|--link-only]\n");
     return 2;
   }
   const { text, sessionId, url } = await statuslineOutput(await readStdin(), paths, process.env);
@@ -90,8 +95,9 @@ async function statuslineOutput(input: string, paths: StatuslinePaths, env: Node
   if (env[WRAPPED_ENV]) return { text: "", sessionId };
   const wrapped = savedStatusLine(savedFile(paths));
   const base = wrapped ? await runWrapped(wrapped.command, input) : "";
-  const url = readStatusLink(sessionId, paths.links);
-  const segment = formatLink(url, env);
+  const page = readStatusPage(sessionId, paths.links);
+  const url = page?.url;
+  const segment = formatLink(page, env);
   return { sessionId, url, text: base && segment ? `${base}${STATUSLINE_SEPARATOR}${segment}` : base || segment };
 }
 
@@ -99,14 +105,18 @@ async function statuslineOutput(input: string, paths: StatuslinePaths, env: Node
 export function linkSegment(
   sessionId: unknown, env: NodeJS.ProcessEnv = process.env, dir?: string
 ): string {
-  return formatLink(readStatusLink(sessionId, dir), env);
+  return formatLink(readStatusPage(sessionId, dir), env);
 }
 
-function formatLink(url: string | undefined, env: NodeJS.ProcessEnv): string {
-  if (!url) return "";
+function formatLink(page: TreeLink | undefined, env: NodeJS.ProcessEnv): string {
+  if (!page) return "";
+  const { url } = page;
   const mode = env.CCC_STATUSLINE_LINK;
   const osc8 = mode === "osc8" || (mode !== "url" && terminalSupportsHyperlinks(env, { isTTY: true }));
-  return osc8 ? `\x1b]8;;${url}\x1b\\${STATUSLINE_LABEL}\x1b]8;;\x1b\\` : url;
+  if (!osc8) return countedLink(page);
+  const size = tokenLabel(page.size);
+  const label = size ? `${STATUSLINE_LABEL} · ${size}` : STATUSLINE_LABEL;
+  return `\x1b]8;;${url}\x1b\\${label}\x1b]8;;\x1b\\`;
 }
 
 /**

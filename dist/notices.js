@@ -8,6 +8,7 @@
  * contract and must not change.
  */
 import { randomUUID } from "node:crypto";
+import { countedLink } from "./tree-tokens.js";
 import { StringDecoder } from "node:string_decoder";
 import { LINK_LABEL, linkLines, urlLine } from "./hooks.js";
 import { UPGRADE_COMMAND } from "./update-check.js";
@@ -39,8 +40,8 @@ function formatTokenCount(tokens) {
         maximumFractionDigits: tokens >= 1_000_000 ? 1 : 0,
     }).format(tokens).toLowerCase();
 }
-export function compressedNoticeText(memtreeUrl) {
-    return memtreeUrl ? `${COMPRESSED_NOTICE}\n${urlLine(memtreeUrl)}` : COMPRESSED_NOTICE;
+export function compressedNoticeText(page) {
+    return page ? `${COMPRESSED_NOTICE}\n${urlLine(countedLink(page))}` : COMPRESSED_NOTICE;
 }
 /**
  * The trailer under a finished assistant message naming the newest MemTree
@@ -48,8 +49,8 @@ export function compressedNoticeText(memtreeUrl) {
  * label green the first time an index is shown and dim afterwards, with the
  * URL bare either way.
  */
-export function memtreeTrailerText(memtreeUrl, note) {
-    return linkLines(LINK_LABEL, memtreeUrl, note);
+export function memtreeTrailerText(page, note) {
+    return linkLines(LINK_LABEL, countedLink(page), note);
 }
 /** Trailer qualifier: the index is built, but the conversation still fits the budget and went out whole. */
 export const NOT_COMPRESSED_NOTE = "/memtree-compact to compact session";
@@ -275,8 +276,12 @@ export const RECAP_MAX_CHARS = 400;
  * on the URL's line and read as part of the MemTree note.
  */
 export function recapLinkText(link, streamedTextChars, note) {
-    const text = `\n${linkLines(LINK_LABEL, link, note)}\n`;
-    return streamedTextChars + text.length <= RECAP_MAX_CHARS ? text : undefined;
+    const available = RECAP_MAX_CHARS - streamedTextChars;
+    const text = `\n${linkLines(LINK_LABEL, countedLink(link), note)}\n`;
+    if (text.length <= available)
+        return text;
+    const plain = `\n${linkLines(LINK_LABEL, link.url, note)}\n`;
+    return plain.length <= available ? plain : undefined;
 }
 /** content_block_start/delta/stop triple for a notice text block. */
 export function noticeBlockEvents(index, noticeText) {

@@ -22,6 +22,7 @@
  * background; `settle` waits a bounded time, for hooks that can afford it.
  * Every failure reads as "unknown" and callers fall back to the source page.
  */
+import { type TreeLink } from "./tree-tokens.js";
 /** Seconds-scale freshness: trees complete every few turns, a link may lag one. */
 export declare const NEWEST_TREE_TTL_MS = 60000;
 /** A server without the endpoint (404/405) is not asked again for this long. */
@@ -38,9 +39,7 @@ export declare const NEWEST_TREE_FETCH_TIMEOUT_MS = 30000;
 /** Most `/memtree/current` waits: an MCP tool call can afford a typical lookup. */
 export declare const NEWEST_TREE_CURRENT_WAIT_MS = 10000;
 export declare const SESSION_ID: RegExp;
-export interface NewestTree {
-    /** The server-selected page, including its pinned namespace and source. */
-    url: string;
+export interface NewestTree extends TreeLink {
     /** What makes the link news: the pinned tree ref. */
     key: string;
     /**
@@ -48,7 +47,7 @@ export interface NewestTree {
      * the owner to the session's newest page, so a link shown for long (the status line)
      * never goes stale. Older servers name none.
      */
-    sessionUrl?: string;
+    sessionLink?: TreeLink;
 }
 /** GET a polychat path with the user's key (MemtreeClient.fetchMemTree). */
 export type NewestTreeFetch = (pathAndQuery: string, signal: AbortSignal) => Promise<{
@@ -71,16 +70,16 @@ export declare class NewestTreeLookup {
     private unsupportedUntil;
     private readonly listeners;
     /** Session → its stable link (`links.url`), tree or not; it never changes. Bounded. */
-    private readonly sessionUrls;
+    private readonly sessionLinks;
     private readonly sessionLinkListeners;
     private readonly noTreeListeners;
     constructor(fetchPath: NewestTreeFetch, now?: () => number, ttlMs?: number, fetchTimeoutMs?: number);
     /** Call `listener` whenever a lookup answers with a session's tree (the status line). */
     onTree(listener: (sessionId: string, tree: NewestTree) => void): void;
-    /** Call `listener` when a lookup first names a session's stable link (the status line). */
-    onSessionLink(listener: (sessionId: string, url: string) => void): void;
+    /** Call `listener` when a lookup changes the stable link or its size (the status line). */
+    onSessionLink(listener: (sessionId: string, link: TreeLink) => void): void;
     /** The session's stable link, once any lookup named it (even before its first tree). */
-    sessionUrl(sessionId: string | undefined): string | undefined;
+    sessionLink(sessionId: string | undefined): TreeLink | undefined;
     /** Call `listener` when the server answers that a session has no tree yet. */
     onNoTree(listener: (sessionId: string) => void): void;
     private notifyAnswered;
@@ -107,7 +106,7 @@ export declare class NewestTreeLookup {
     private fetch;
     /** All pages share one deadline; failures retain the last known answer. */
     private ask;
-    private rememberSessionUrl;
+    private rememberSessionLink;
     private remember;
 }
 /**
@@ -116,8 +115,15 @@ export declare class NewestTreeLookup {
  * item whose `session_id` is this session counts: never another session's tree.
  */
 export declare function newestTreeFrom(body: unknown, sessionId: string): NewestTree | undefined;
+/** Only latest_tree.links.url is paired with latest_tree.source_tokens. */
+export declare function latestTreeLink(tree: {
+    links?: {
+        url?: unknown;
+    };
+    source_tokens?: unknown;
+}): TreeLink | undefined;
 /** A sessions item's stable link (`links.url`, polychat's /m/sessions/<id>), validated. */
-export declare function sessionUrlFrom(item: unknown): string | undefined;
+export declare function sessionLinkFrom(item: unknown): TreeLink | undefined;
 /** Preserve the server-selected reference; shortening it can select another tree. */
 export declare function validatedTreeUrl(serverUrl: string): string | undefined;
 //# sourceMappingURL=memtree-newest.d.ts.map

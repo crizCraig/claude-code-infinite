@@ -45,6 +45,7 @@ import { RefusalStreaks, RouteFallbackFailures } from "./route-fallback.js";
 import { LaneActivity } from "./lane-activity.js";
 import { LaneCacheClock } from "./cold-cache.js";
 import { SlowUploads } from "./slow-upload.js";
+import { type TreeLink } from "./tree-tokens.js";
 import { type StatusLinkFiles } from "./status-link.js";
 import { type NetworkFailure } from "./network-failure.js";
 import { CountTokensCooldowns, type SizeSample } from "./count-tokens.js";
@@ -349,9 +350,8 @@ export interface RunningProxy {
  * the completed index that turn was compressed against. The page shows that
  * index until the request's own tree is built, so it is safe to link at once.
  */
-interface MemtreePage {
+interface MemtreePage extends TreeLink {
     sessionId?: string;
-    url: string;
     /** `X-Polychat-Memtree-Index`: what the link is news about. */
     index: string;
     /**
@@ -503,7 +503,7 @@ interface ProxyState {
     /** The session's link for Claude Code's status line (status-link.ts). */
     statusLinks?: StatusLinkFiles;
     /** Session → its stable link (`/m/sessions/<id>`), once a lookup named it. Bounded. */
-    stableSessionLinks: Map<string, string>;
+    stableSessionLinks: Map<string, TreeLink>;
     statusLinkRefresh: boolean;
     statusLineSince?: number;
     memtreeLinkPlacement: MemtreeLinkPlacement;

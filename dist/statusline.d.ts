@@ -17,7 +17,7 @@ export interface StatuslinePaths {
     links?: string;
 }
 export declare function statuslinePaths(env?: NodeJS.ProcessEnv): StatuslinePaths;
-/** `ccc statusline [install|uninstall]`; returns the exit code. */
+/** Render the status line or manage its installation. */
 export declare function statuslineMain(args: string[], paths?: StatuslinePaths, out?: (text: string) => unknown): Promise<number>;
 /** The status line: the wrapped command's output, then the session's link. */
 export declare function renderStatusline(input: string, paths: StatuslinePaths, env?: NodeJS.ProcessEnv): Promise<string>;

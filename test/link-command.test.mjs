@@ -68,6 +68,14 @@ test("--json prints session_id, url, tree and updated_at", async () => {
   });
 });
 
+test("a stored root count is available to JSON callers and the default stdout stays a URL", async () => {
+  const item = session(SID);
+  item.latest_tree.source_tokens = 9200000;
+  const pages = [{ body: { sessions: [item] } }];
+  assert.equal(JSON.parse((await run([SID, "--json"], pages)).stdout).source_tokens, 9200000);
+  assert.equal((await run([SID], pages)).stdout, URL_ + "\n");
+});
+
 test("only the exact session counts: another session quoting the id is skipped, cursors followed", async () => {
   const other = session("other-session", { request_id: "x", links: { url: "https://api.polychat.co/m/aaaaaaaaaaaa" } });
   const r = await run([SID], [

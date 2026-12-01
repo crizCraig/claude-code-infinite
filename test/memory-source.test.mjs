@@ -51,7 +51,7 @@ function send(h, messages) {
   });
 }
 
-const page = (id) => ({ memtreeUrl: `https://app/m/${id}-s`, memtreeIndex: id });
+const page = (id) => ({ memtreePage: { url: `https://app/m/${id}-s` }, memtreeIndex: id });
 const adopted = (text, id) => ({ messages: [{ role: "user", content: text }],
   flattened_messages: [{ role: "user", content: text }], compressed: true,
   usage: { prompt_tokens_details: { cached_tokens: 1 } }, ...page(id) });
@@ -104,6 +104,15 @@ for (const [name, result] of [["unusable", unusable(B)], ["no-flatten", noFlatte
     } finally { h.close(); }
   });
 }
+
+test("an adopted legacy compression adapter result becomes the current tree", async () => {
+  const { memtreePage, ...result } = adopted(memoryB, B);
+  const { h } = await compactTwice({ ...result, memtreeUrl: memtreePage.url });
+  try {
+    assert.equal(firstText(h, 1), memoryB);
+    assert.equal(await pointer(h), `${B}-s`);
+  } finally { h.close(); }
+});
 
 test("human turn: an adopted answer moves current to its tree", async () => {
   const { h } = await compactTwice(adopted(memoryB, B));

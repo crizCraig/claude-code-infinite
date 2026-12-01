@@ -22,6 +22,7 @@ export interface SessionLink {
     session_id: string;
     url: string;
     tree: string;
+    source_tokens?: number;
     /** The session's last activity (the listing has no tree time; the tree may trail it). */
     updated_at: string | null;
 }
