@@ -186,6 +186,19 @@ test("invalidate drops an in-flight answer that may predate a new compress page"
   assert.equal(lookup.peek("session-1").url, NEW_URL, "the overtaken answer is not stored");
 });
 
+test("invalidating a known stable link clears its size while the replacement is pending", async () => {
+  const url = "https://staging.example/m/sessions/session-1";
+  const { lookup } = scripted((q, call) => call === 0
+    ? { sessions: [{ ...item(q, OLD_ID), links: { url, source_tokens: 950000 } }] }
+    : 503);
+  await lookup.settle("session-1");
+  assert.deepEqual(lookup.sessionLink("session-1"), { url, size: 950000 });
+  lookup.invalidate("session-1");
+  assert.deepEqual(lookup.sessionLink("session-1"), { url });
+  await lookup.settle("session-1");
+  assert.deepEqual(lookup.sessionLink("session-1"), { url });
+});
+
 test("finder URLs retain their pinned namespace and served/own selection", () => {
   for (const suffix of ["v1-own", "v3-served"]) {
     const row = item("session-1", NEW_ID);

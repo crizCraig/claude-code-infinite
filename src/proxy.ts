@@ -1035,7 +1035,8 @@ function awaitIndex(
   record: NonNullable<MessagesRecord["routeRecovery"]>,
   result: CompressResult
 ): void {
-  const pageId = result.memtreePage ? memtreePageId(result.memtreePage.url) : undefined;
+  const page = compressionPage(result);
+  const pageId = page ? memtreePageId(page.url) : undefined;
   if (!pageId) return;
   attempt.awaitingIndex = {
     pageId,
@@ -4045,6 +4046,11 @@ function nextMemtreeCallSeq(state: ProxyState): number {
   return ++state.memtreeCallSeq;
 }
 
+/** Older compression adapters return only memtreeUrl, with no size for that page. */
+function compressionPage(result: CompressResult): TreeLink | undefined {
+  return result.memtreePage ?? (result.memtreeUrl ? { url: result.memtreeUrl } : undefined);
+}
+
 /**
  * Adopt a compress response's MemTree page as the conversation's newest,
  * unless a call submitted later already reported one. Only a response that
@@ -4059,12 +4065,12 @@ function noteMemtreePage(
   sessionId: string | undefined,
   result: CompressResult | null
 ): void {
-  const page = result?.memtreePage;
+  const page = result && compressionPage(result);
   const index = result?.memtreeIndex;
   if (!sessionId || !page || !index) return;
   const latest = state.memtreePages.get(sessionId);
   if (latest && latest.seq >= seq) return;
-  const compressed = didMemtreeCompress(result!);
+  const compressed = didMemtreeCompress(result);
   // A cached newest tree may predate this page; ask again (first, so the status line's
   // link is this page until the lookup answers).
   state.newestTrees?.invalidate(sessionId);
@@ -4082,7 +4088,7 @@ function noteMemorySource(
   sessionId: string | undefined,
   result: CompressResult
 ): void {
-  const page = result.memtreePage;
+  const page = compressionPage(result);
   const index = result.memtreeIndex;
   if (!sessionId || !page || !index) return;
   const latest = state.memorySourcePages.get(sessionId);
@@ -5715,8 +5721,9 @@ function preparedFromResult(args: {
     explicitTarget: args.explicitTarget,
     modelContextLimit,
   };
-  const source = result.memtreePage && result.memtreeIndex && args.linkSeq !== undefined
-    ? { ...result.memtreePage, index: result.memtreeIndex, seq: args.linkSeq } : undefined;
+  const page = compressionPage(result);
+  const source = page && result.memtreeIndex && args.linkSeq !== undefined
+    ? { ...page, index: result.memtreeIndex, seq: args.linkSeq } : undefined;
   return { prefix, atTokens: args.tokens, triggerTokens: args.triggerTokens,
     ...(source ? { source } : {}) };
 }

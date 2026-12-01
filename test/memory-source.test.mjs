@@ -105,6 +105,15 @@ for (const [name, result] of [["unusable", unusable(B)], ["no-flatten", noFlatte
   });
 }
 
+test("an adopted legacy compression adapter result becomes the current tree", async () => {
+  const { memtreePage, ...result } = adopted(memoryB, B);
+  const { h } = await compactTwice({ ...result, memtreeUrl: memtreePage.url });
+  try {
+    assert.equal(firstText(h, 1), memoryB);
+    assert.equal(await pointer(h), `${B}-s`);
+  } finally { h.close(); }
+});
+
 test("human turn: an adopted answer moves current to its tree", async () => {
   const { h } = await compactTwice(adopted(memoryB, B));
   try {

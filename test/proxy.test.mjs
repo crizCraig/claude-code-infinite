@@ -11134,7 +11134,7 @@ async function newestLookup(answer, now) {
   const lookup = new NewestTreeLookup(async (path) => {
     const q = new URL(path, "http://x").searchParams.get("q");
     asked.push(q);
-    const a = answer(q);
+    const a = await answer(q);
     if (typeof a === "number") return { status: a, body: Buffer.from('{"detail":"Not Found"}') };
     return { status: 200, body: Buffer.from(JSON.stringify(a)) };
   }, now);
@@ -11615,6 +11615,31 @@ test("the status line links the session's stable page once the server names one"
     upstream.close();
     memtreeSrv.close();
   }
+});
+
+test("an invalidated lookup still publishes its bare stable URL when the replacement fails", async t => {
+  const { files, render } = statuslineFixture(t);
+  const stable = "https://staging.example/m/sessions/session-1";
+  const first = deferred();
+  const { lookup, asked } = await newestLookup(async q => {
+    if (asked.length > 1) return 503;
+    await first.promise;
+    return { sessions: [{ ...sessionsItem(q, NEWEST_REQUEST_ID, 9200000),
+      links: { url: stable, source_tokens: 950000 } }] };
+  });
+  const upstream = await mockUpstream();
+  const server = await mockMemtree(200, compressedOnce, pageHeaders(PAGE_URL_1, "index-a"));
+  const proxy = await startProxy({ upstreamOrigin: upstream.origin, newestTrees: lookup,
+    statusLinks: files, memtree: new MemtreeClient({ baseUrl: server.origin, apiKey: "k" }) });
+  t.after(() => { first.resolve(); proxy.close(); server.close(); upstream.close(); });
+  lookup.peek("session-1");
+  await armMainTurn(proxy, "turn two");
+  await postSessionMessages(proxy.port, followupTurn("turn two"));
+  assert.equal(render(), PAGE_URL_1);
+  first.resolve();
+  assert.deepEqual(await lookup.current("session-1"), { answered: false });
+  assert.equal(asked.length, 2);
+  assert.equal(render(), stable);
 });
 
 test("the status line keeps the session's stable link when a later lookup fails", async () => {

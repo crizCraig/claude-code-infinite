@@ -249,7 +249,8 @@ function noteIndexLag(opts, rec, result) {
 }
 /** Mark a lane as waiting for the tree behind `result`'s MemTree page. */
 function awaitIndex(opts, attempt, record, result) {
-    const pageId = result.memtreePage ? memtreePageId(result.memtreePage.url) : undefined;
+    const page = compressionPage(result);
+    const pageId = page ? memtreePageId(page.url) : undefined;
     if (!pageId)
         return;
     attempt.awaitingIndex = {
@@ -2884,6 +2885,10 @@ function recapLink(state, sessionId) {
 function nextMemtreeCallSeq(state) {
     return ++state.memtreeCallSeq;
 }
+/** Older compression adapters return only memtreeUrl, with no size for that page. */
+function compressionPage(result) {
+    return result.memtreePage ?? (result.memtreeUrl ? { url: result.memtreeUrl } : undefined);
+}
 /**
  * Adopt a compress response's MemTree page as the conversation's newest,
  * unless a call submitted later already reported one. Only a response that
@@ -2893,7 +2898,7 @@ function nextMemtreeCallSeq(state) {
  * uncompressed call) changes nothing.
  */
 function noteMemtreePage(state, seq, sessionId, result) {
-    const page = result?.memtreePage;
+    const page = result && compressionPage(result);
     const index = result?.memtreeIndex;
     if (!sessionId || !page || !index)
         return;
@@ -2912,7 +2917,7 @@ function noteMemtreePage(state, seq, sessionId, result) {
  * (memorySourcePages), unless a later-submitted call's memory already is.
  */
 function noteMemorySource(state, seq, sessionId, result) {
-    const page = result.memtreePage;
+    const page = compressionPage(result);
     const index = result.memtreeIndex;
     if (!sessionId || !page || !index)
         return;
@@ -4164,8 +4169,9 @@ function preparedFromResult(args, result) {
         explicitTarget: args.explicitTarget,
         modelContextLimit,
     };
-    const source = result.memtreePage && result.memtreeIndex && args.linkSeq !== undefined
-        ? { ...result.memtreePage, index: result.memtreeIndex, seq: args.linkSeq } : undefined;
+    const page = compressionPage(result);
+    const source = page && result.memtreeIndex && args.linkSeq !== undefined
+        ? { ...page, index: result.memtreeIndex, seq: args.linkSeq } : undefined;
     return { prefix, atTokens: args.tokens, triggerTokens: args.triggerTokens,
         ...(source ? { source } : {}) };
 }

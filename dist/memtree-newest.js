@@ -153,6 +153,7 @@ export class NewestTreeLookup {
             running.dirty = true;
         else
             this.peek(sessionId);
+        this.rememberSessionLink(sessionId, null);
     }
     refresh(sessionId) {
         const running = this.inFlight.get(sessionId);
@@ -170,6 +171,9 @@ export class NewestTreeLookup {
             this.inFlight.delete(sessionId);
             // Coalesce all invalidations during this lookup into one replacement.
             if (flight.dirty) {
+                // The stable URL still identifies the session, even if its target has changed.
+                if (entry?.sessionLink)
+                    this.rememberSessionLink(sessionId, { url: entry.sessionLink.url });
                 this.peek(sessionId);
                 return undefined;
             }
