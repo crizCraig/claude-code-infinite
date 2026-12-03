@@ -14,6 +14,7 @@
  */
 
 import { ClaudeLocationError } from "./windows-claude-shim.js";
+import { suppressAutocompactNotice } from "./autocompact-notice.js";
 import { spawnClaude, spawnClaudeSync } from "./claude-process.js";
 import { isMemtreeKey, KEY_FORMAT_HINT } from "./key-page.js";
 import { readFileSync } from "node:fs";
@@ -997,6 +998,7 @@ async function main() {
 
   // Never set ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY — Claude Code keeps its
   // native login and sends its own OAuth bearer to the local base URL.
+  if (probe) await suppressAutocompactNotice(probe.status?.auth ?? claudeSignIn.auth);
   const claudeStartedAt = Date.now();
   proxyModeChild = httpsProxyChild(httpsProxy, proxy.port, isDebugMode);
   const child = spawnClaude(claude.command, childArgs, {
