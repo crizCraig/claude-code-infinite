@@ -13,6 +13,13 @@
  * - rebuilding: Claude Code resent earlier messages changed (prefix mismatch), so the
  *   stored compressed start no longer applies and MemTree must compress afresh;
  * - compress-failed: MemTree answered with an error;
+ * - refused-after-change: after an earlier message changed or the history got shorter
+ *   (prefixMiss "prefix", not a system prompt or cache-TTL rebuild) MemTree refused the
+ *   fresh compress (413). Neutral (review r2): ccc cannot tell whether the server failed to
+ *   match the history or refused the newest message alone. 2026-12-03 (session
+ *   cf649598): Claude Code put ~100 evicted images back; this showed as over-budget with a
+ *   loose 7.6M-token bound and "run /ccc:memtree-compact", which can't help (it needs the
+ *   same compress);
  * - over-budget: everything worked and it still does not fit (today's advice).
  */
 import { MEMTREE_COMPACT_COMMAND, MEMTREE_VIEW_COMMAND, SESSION_PLUGIN_NAME } from "./hooks.js";
@@ -48,6 +55,12 @@ export function refusalCause(rec, facts) {
     }
     if (failed)
         return { kind: "compress-failed", ...defined({ status: compress.status }) };
+    // Only an earlier message that changed (prefixMiss "prefix"): a changed system prompt or
+    // a cache-TTL rebuild also compress under "prefix-mismatch" but changed no history.
+    if (compress?.refused && rec.compaction?.reason === "prefix-mismatch" &&
+        rec.compaction.prefixMiss === "prefix") {
+        return { kind: "refused-after-change", ...defined({ status: compress.status }) };
+    }
     return { kind: "over-budget", inputTokens: facts.inputTokens,
         contextTokens: facts.modelContextLimit };
 }
@@ -70,6 +83,12 @@ function causeText(cause) {
         case "compress-failed":
             return `MemTree couldn't compress this turn${cause.status ? ` (HTTP ${cause.status})` : ""}. ` +
                 `Retry in a minute; if it keeps failing, run ${COMPACT_OR_CLEAR}.`;
+        case "refused-after-change":
+            return "MemTree refused to compress this turn" +
+                `${cause.status ? ` (HTTP ${cause.status})` : ""} ` +
+                "after this session's earlier messages changed (a rewind, an edit, or images put " +
+                "back). Retry in a few minutes; if it keeps happening, /clear (or start a new " +
+                "session) and search MemTree for what it indexed of this one.";
         case "over-budget":
             return `MemTree couldn't fit this request (~${tokensText(cause.inputTokens)} tokens) in ` +
                 `the model's ${tokensText(cause.contextTokens)}-token context window. ` +

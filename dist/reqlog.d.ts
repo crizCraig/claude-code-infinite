@@ -342,7 +342,7 @@ export interface MessagesRecord {
          */
         unreachable?: "memtree" | "internet";
         /** What the final refusal said was happening (refusal-reason.ts RefusalCause kind). */
-        cause?: "indexing" | "upload-timeout" | "slow-answer" | "rebuilding" | "compress-failed" | "over-budget";
+        cause?: "indexing" | "upload-timeout" | "slow-answer" | "rebuilding" | "compress-failed" | "refused-after-change" | "over-budget";
     };
     /** Searchable flag explaining a forward above the advisory compression budget. */
     overBudgetForward?: {

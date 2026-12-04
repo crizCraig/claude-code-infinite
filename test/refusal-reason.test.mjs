@@ -127,6 +127,47 @@ test("over budget with indexing done (MemTree refused, or compressed and still t
   assert.equal(refusalCause(noCompress, facts(noCompress)).kind, "over-budget");
 });
 
+/** 2026-12-03T01:11Z (session cf649598): Claude Code put ~100 evicted images back, the stored
+ * prefix missed and MemTree refused the fresh compress (413) on every try. It was shown as
+ * "couldn't fit this request (~7.6M tokens) ... run /ccc:memtree-compact", which can't help. */
+const PREFIX_REFUSED_413 = {
+  turnType: "followup-refused", requestBytes: 10_300_000,
+  compaction: { mode: "auto", reason: "prefix-mismatch", prefixMiss: "prefix" },
+  compress: { ms: 4200, ok: false, timedOut: false, refused: true, status: 413 },
+  refusal: { attempt: 3, status: 400, inputTokens: 7_590_000, indexBehind: false,
+    budgetTokens: 960000, modelContextLimit: 1000000 },
+};
+
+test("prefix mismatch MemTree refused: history changed, not over budget, no compact", () => {
+  const cause = refusalCause(PREFIX_REFUSED_413, facts(PREFIX_REFUSED_413));
+  assert.deepEqual(cause, { kind: "refused-after-change", status: 413 });
+  const text = refusalMessage(cause, { url: LINK });
+  assert.doesNotMatch(text, /memtree-compact|context window|7\.6M/);
+  // Review r2 (Codex P2): neutral. A shorter history (a rewind) also misses the prefix
+  // before any message is compared, and the server may have matched the history and
+  // refused the newest message alone: ccc cannot tell, so it claims no server mismatch.
+  assert.doesNotMatch(text, /couldn't match|session's memory/);
+  // Review r3 (Codex P2): a plain 413 can come before the changed turns were accepted for
+  // indexing, so nothing promises they are kept.
+  assert.doesNotMatch(text, /stays in MemTree|won't help/);
+  assert.equal(text, "MemTree refused to compress this turn (HTTP 413) after this session's " +
+    "earlier messages changed (a rewind, an edit, or images put back). Retry in a few " +
+    "minutes; if it keeps happening, /clear (or start a new session) and search MemTree for " +
+    `what it indexed of this one. Session: ${LINK}`);
+  // A manual compact after it is the same refusal.
+  const manual = { ...PREFIX_REFUSED_413, compaction: { mode: "manual", reason: "manual" } };
+  assert.equal(refusalCause(manual, facts(manual)).kind, "over-budget",
+    "a refusal with no prefix mismatch on record stays over budget");
+  // Review r1 (Codex P2, Claude P3): only an earlier *message* that changed. A changed
+  // system prompt, or a cache-TTL rebuild (no prefixMiss), says nothing about history.
+  for (const compaction of [{ mode: "auto", reason: "prefix-mismatch", prefixMiss: "system" },
+    { mode: "auto", reason: "prefix-mismatch", prefixMiss: "session" },
+    { mode: "auto", reason: "prefix-mismatch" }]) {
+    const rec = { ...PREFIX_REFUSED_413, compaction };
+    assert.equal(refusalCause(rec, facts(rec)).kind, "over-budget", JSON.stringify(compaction));
+  }
+});
+
 test("the final 400 carries the given message; without one, the generic text", () => {
   const failures = new RouteFallbackFailures();
   failures.fail("lane", { refusalMessage: "custom" });

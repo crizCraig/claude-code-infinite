@@ -25,6 +25,9 @@ export type RefusalCause = {
     kind: "compress-failed";
     status?: number;
 } | {
+    kind: "refused-after-change";
+    status?: number;
+} | {
     kind: "over-budget";
     inputTokens: number;
     contextTokens: number;
@@ -33,6 +36,7 @@ export type RefusalCause = {
 export interface RefusalEvidence {
     compaction?: {
         reason?: string;
+        prefixMiss?: string;
     };
     compress?: {
         ok: boolean;
