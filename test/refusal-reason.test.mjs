@@ -127,6 +127,32 @@ test("over budget with indexing done (MemTree refused, or compressed and still t
   assert.equal(refusalCause(noCompress, facts(noCompress)).kind, "over-budget");
 });
 
+/** 2026-12-03T01:11Z (session cf649598): Claude Code put ~100 evicted images back, the stored
+ * prefix missed and MemTree refused the fresh compress (413) on every try. It was shown as
+ * "couldn't fit this request (~7.6M tokens) ... run /ccc:memtree-compact", which can't help. */
+const PREFIX_REFUSED_413 = {
+  turnType: "followup-refused", requestBytes: 10_300_000,
+  compaction: { mode: "auto", reason: "prefix-mismatch", prefixMiss: "prefix" },
+  compress: { ms: 4200, ok: false, timedOut: false, refused: true, status: 413 },
+  refusal: { attempt: 3, status: 400, inputTokens: 7_590_000, indexBehind: false,
+    budgetTokens: 960000, modelContextLimit: 1000000 },
+};
+
+test("prefix mismatch MemTree refused: history changed, not over budget, no compact", () => {
+  const cause = refusalCause(PREFIX_REFUSED_413, facts(PREFIX_REFUSED_413));
+  assert.deepEqual(cause, { kind: "history-mismatch" });
+  const text = refusalMessage(cause, { url: LINK });
+  assert.doesNotMatch(text, /memtree-compact|context window|7\.6M/);
+  assert.equal(text, "Claude Code resent this session's earlier messages changed (e.g. it put " +
+    "back images it had removed) and MemTree couldn't match them to this session's memory. " +
+    "Compacting won't help: retry in a few minutes; if it keeps happening, /clear starts a " +
+    `new conversation (this one stays in MemTree). Session: ${LINK}`);
+  // A manual compact after it is the same refusal.
+  const manual = { ...PREFIX_REFUSED_413, compaction: { mode: "manual", reason: "manual" } };
+  assert.equal(refusalCause(manual, facts(manual)).kind, "over-budget",
+    "a refusal with no prefix mismatch on record stays over budget");
+});
+
 test("the final 400 carries the given message; without one, the generic text", () => {
   const failures = new RouteFallbackFailures();
   failures.fail("lane", { refusalMessage: "custom" });

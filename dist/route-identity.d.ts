@@ -23,9 +23,13 @@ export declare function prefixIdentity(messages: Message[], kind: PrefixIdentity
  * counts as eviction. With media left, only slot by slot against `storedSlots` (the stored
  * message's mediaSlots): the same content around the same media slots, each slot now a
  * placeholder (evicted), the stored media, or media where the stored message had a
- * placeholder (put back). A top-level image Claude Code dropped left no slot, so putting
- * it back does not match (the prefix is rebuilt); nor does media in a message whose
- * stored form had no slot there, or one image replaced by another.
+ * placeholder (put back). A top-level image or document Claude Code dropped left no slot:
+ * it may come back too, when the message without the top-level media the stored one did not
+ * hold is the stored message (topLevelPutBack; 2026-12-03, session cf649598: a cap raised
+ * to 56 MB put ~100 back and the prefix was rebuilt, as MemTree's server now also proves).
+ * Media inside a tool result where the stored message had no slot, or one image replaced
+ * by another, never matches. Put-back of either kind needs `storedSlots`, which the caller
+ * leaves out on the last covered message (a rewind can resend it with new media).
  * A newer Claude Code can also render the same history differently on resume (see
  * portableHash), with media kept or (no media left) evicted the same way.
  * Prefixes stored before media-free or portable hashes existed match exactly only.

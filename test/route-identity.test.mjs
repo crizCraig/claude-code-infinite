@@ -356,8 +356,31 @@ test("media Claude Code put back still matches slot by slot; added, replaced or 
     assert.ok(matches(tool([removed, image("b")]), tool([image("a"), image("b")])), "partly restored");
     assert.ok(matches(tool([image("a"), image("b")]), tool([removed, image("b")])), "partly evicted");
     assert.ok(!matches(tool([removed]), tool([image("a")]), false), "stored before slots: exact only");
-    assert.ok(!matches(pasted([]), pasted([image("a")])), "added where nothing stood (Codex r1 P1)");
-    assert.ok(!matches(pasted([image("a")]), pasted([image("a"), image("b")])), "added beside one");
+    // 2026-12-03 (session cf649598): a cap raised 24 -> 56 MB put ~100 top-level images back
+    // where Claude Code had dropped them with no slot; MemTree's server proves the same rule
+    // (media_eviction_match.put_back_media). Never on the last covered message (no slots).
+    assert.ok(matches(pasted([]), pasted([image("a")])), "put back where it was dropped");
+    assert.ok(!matches(pasted([]), pasted([image("a")]), false), "but not without slots");
+    assert.ok(matches(pasted([image("a")]), pasted([image("a"), image("b")])), "added beside one");
+    assert.ok(matches(pasted([image("a")]), pasted([image("b"), image("a")])), "added before one");
+    assert.ok(!matches(pasted([image("a")]), pasted([image("c"), image("b")])),
+      "a kept image replaced while another came back");
+    assert.ok(!matches(pasted([image("a")]), pasted([image("b")])), "replaced at the top level");
+    assert.ok(!matches(pasted([image("a")]), { role: "user", content: [image("a"),
+      { type: "text", text: "look" }, image("b")] }), "kept image moved across text");
+    const said = (text, media) => ({ role: "user", content: [{ type: "text", text: "[Image #3]" },
+      ...media, { type: "text", text }] });
+    assert.ok(matches(said("src", []), said("src", [image("a")])), "(text,text) -> (text,image,text)");
+    assert.ok(!matches(said("src", []), said("other", [image("a")])), "put back beside new text");
+    assert.ok(matches({ role: "user", content: [removed] },
+      { role: "user", content: [image("a"), image("b")] }), "an emptied message's media all back");
+    assert.ok(!matches({ role: "user", content: [removed] },
+      { role: "user", content: [image("a"), { type: "text", text: "x" }] }), "with text");
+    assert.ok(matches({ role: "user", content: [tr("t", [removed]), { type: "text", text: "x" }] },
+      { role: "user", content: [tr("t", [image("a")]), { type: "text", text: "x" }, image("b")] }),
+    "a tool result's slot and a dropped top-level image put back together");
+    assert.ok(!matches(tool([{ type: "text", text: "ok" }]),
+      tool([{ type: "text", text: "ok" }, image("a")])), "added inside a tool result: new content");
     assert.ok(!matches(tool([image("a")]), tool([image("b")])), "a replaced image");
     assert.ok(!matches(tool([image("a"), image("b")]), tool([image("b"), image("a")])), "reordered");
     const two = (a, b) => ({ role: "user", content: [tr("t1", a), tr("t2", b)] });

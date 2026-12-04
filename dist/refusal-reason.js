@@ -13,6 +13,11 @@
  * - rebuilding: Claude Code resent earlier messages changed (prefix mismatch), so the
  *   stored compressed start no longer applies and MemTree must compress afresh;
  * - compress-failed: MemTree answered with an error;
+ * - history-mismatch: after a prefix mismatch MemTree refused the fresh compress (413), so
+ *   it could not match the changed history to the session's memory. 2026-12-03 (session
+ *   cf649598): Claude Code put ~100 evicted images back; this showed as over-budget with a
+ *   loose 7.6M-token bound and "run /ccc:memtree-compact", which can't help (it needs the
+ *   same compress);
  * - over-budget: everything worked and it still does not fit (today's advice).
  */
 import { MEMTREE_COMPACT_COMMAND, MEMTREE_VIEW_COMMAND, SESSION_PLUGIN_NAME } from "./hooks.js";
@@ -48,6 +53,9 @@ export function refusalCause(rec, facts) {
     }
     if (failed)
         return { kind: "compress-failed", ...defined({ status: compress.status }) };
+    if (compress?.refused && rec.compaction?.reason === "prefix-mismatch") {
+        return { kind: "history-mismatch" };
+    }
     return { kind: "over-budget", inputTokens: facts.inputTokens,
         contextTokens: facts.modelContextLimit };
 }
@@ -70,6 +78,11 @@ function causeText(cause) {
         case "compress-failed":
             return `MemTree couldn't compress this turn${cause.status ? ` (HTTP ${cause.status})` : ""}. ` +
                 `Retry in a minute; if it keeps failing, run ${COMPACT_OR_CLEAR}.`;
+        case "history-mismatch":
+            return "Claude Code resent this session's earlier messages changed (e.g. it put back " +
+                "images it had removed) and MemTree couldn't match them to this session's memory. " +
+                "Compacting won't help: retry in a few minutes; if it keeps happening, /clear starts " +
+                "a new conversation (this one stays in MemTree).";
         case "over-budget":
             return `MemTree couldn't fit this request (~${tokensText(cause.inputTokens)} tokens) in ` +
                 `the model's ${tokensText(cause.contextTokens)}-token context window. ` +

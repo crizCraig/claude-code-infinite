@@ -68,9 +68,13 @@ export function prefixIdentity(
  * counts as eviction. With media left, only slot by slot against `storedSlots` (the stored
  * message's mediaSlots): the same content around the same media slots, each slot now a
  * placeholder (evicted), the stored media, or media where the stored message had a
- * placeholder (put back). A top-level image Claude Code dropped left no slot, so putting
- * it back does not match (the prefix is rebuilt); nor does media in a message whose
- * stored form had no slot there, or one image replaced by another.
+ * placeholder (put back). A top-level image or document Claude Code dropped left no slot:
+ * it may come back too, when the message without the top-level media the stored one did not
+ * hold is the stored message (topLevelPutBack; 2026-12-03, session cf649598: a cap raised
+ * to 56 MB put ~100 back and the prefix was rebuilt, as MemTree's server now also proves).
+ * Media inside a tool result where the stored message had no slot, or one image replaced
+ * by another, never matches. Put-back of either kind needs `storedSlots`, which the caller
+ * leaves out on the last covered message (a rewind can resend it with new media).
  * A newer Claude Code can also render the same history differently on resume (see
  * portableHash), with media kept or (no media left) evicted the same way.
  * Prefixes stored before media-free or portable hashes existed match exactly only.
@@ -83,7 +87,9 @@ export function prefixMessageMatches(
   if (hash === exact) return true;
   if (portable !== undefined && portableMatches(message, kind, "keep", portable)) return true;
   if (carriesMedia(message.content)) {
-    return storedSlots !== undefined && slotsEvictedOrPutBack(mediaSlots(message, kind), storedSlots);
+    return storedSlots !== undefined && (
+      slotsEvictedOrPutBack(mediaSlots(message, kind), storedSlots) ||
+      topLevelPutBack(message, kind, exact, storedSlots));
   }
   return (mediaFree !== undefined && mediaFreeHash(message, kind) === mediaFree) ||
     (portableMediaFree !== undefined &&
@@ -153,6 +159,35 @@ function slotsEvictedOrPutBack(current: string, stored: string): boolean {
   const evicted = changed.every((entry) => entry === "");
   return evicted || currentEntries.every((entry, i) => entry === storedEntries[i] ||
     (storedEntries[i] === "" && entry !== ""));
+}
+
+/**
+ * Whether `message` is the stored one with top-level media put back where Claude Code had
+ * dropped it (no slot): without its top-level media blocks the stored message does not hold
+ * (by digest, `storedSlots`' entries), it is the stored message exactly, or with media put
+ * back slot by slot (slotsEvictedOrPutBack). A message Claude Code had emptied (only a
+ * placeholder stored) may come back as all of its media.
+ */
+function topLevelPutBack(
+  message: Message, kind: PrefixIdentity, exact: string, storedSlots: string
+): boolean {
+  const content = message.content;
+  if (!Array.isArray(content)) return false;
+  const kept = new Set(storedSlots ? splitSlots(storedSlots)[1] : []);
+  const rest = content.filter((part: any) => !isMedia(part) || kept.has(mediaDigest(part)));
+  if (rest.length === content.length) return false;
+  const hash = kind === "stable" ? stablePrefixMessageHash : routeMessageHash;
+  if (rest.length === 0) {
+    return [...MEDIA_PLACEHOLDERS].some((text) =>
+      hash({ ...message, content: [{ type: "text", text }] }) === exact);
+  }
+  const without = { ...message, content: rest };
+  return hash(without) === exact ||
+    (carriesMedia(rest) && slotsEvictedOrPutBack(mediaSlots(without, kind), storedSlots));
+}
+
+function isMedia(part: any): boolean {
+  return part?.type === "image" || part?.type === "document";
 }
 
 /** A media block's sha-256, once per block object (shared by both identity kinds). */
