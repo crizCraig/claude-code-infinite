@@ -54,6 +54,7 @@ import { formatLines, formatNode, formatSearch, formatSearchHits, formatTail, Me
 import { CLIENT_NAME, CLIENT_VERSION } from "./memtree.js";
 import { formatHandover, formatUserMessages, HANDOVER_DEFAULT_DAYS, HANDOVER_MAX_DAYS, handoverQuery, USER_MESSAGES_MAX_LIMIT, userMessagesQuery, } from "./memtree-handover.js";
 import { formatTime } from "./memtree-times.js";
+import { WORK_LEDGER_INSTRUCTION, workLedgerOn } from "./work-ledger.js";
 export const MEMTREE_MCP_SERVER_NAME = "memtree";
 /**
  * The version of the ccc whose proxy this server talks to, set in the config
@@ -381,9 +382,10 @@ function directTools() {
 }
 /** The MCP instructions: MEMTREE_MCP_INSTRUCTIONS (hybrid the default), or text's once opted out. */
 export function memtreeInstructions(env) {
-    if (hybridSearchOn(env))
-        return MEMTREE_MCP_INSTRUCTIONS;
-    return replaceOnce(MEMTREE_MCP_INSTRUCTIONS, HYBRID_DEFAULT_INSTRUCTION, TEXT_DEFAULT_INSTRUCTION);
+    const text = hybridSearchOn(env) ? MEMTREE_MCP_INSTRUCTIONS
+        : replaceOnce(MEMTREE_MCP_INSTRUCTIONS, HYBRID_DEFAULT_INSTRUCTION, TEXT_DEFAULT_INSTRUCTION);
+    // CCC_WORK_LEDGER (work-ledger.ts): one opt-in sentence on using the server's ledger.
+    return workLedgerOn(env) ? `${text}\n\n${WORK_LEDGER_INSTRUCTION}` : text;
 }
 function replaceOnce(text, from, to) {
     if (!text.includes(from))

@@ -39,6 +39,7 @@ import {
   stripCcSystemReminders,
   type Message,
 } from "./turns.js";
+import { withWorkLedger } from "./work-ledger.js";
 
 export const CLIENT_NAME = "cc-infinite";
 /**
@@ -2026,8 +2027,8 @@ export class MemtreeClient {
     if (planned.payload === undefined) throw this.oversized(planned.limit, opts);
     const payload = planned.payload;
     // Fixed with the body: a transport retry of a delta body still declares refs.
-    const features = delta.refs.length || this.messageRefs.active
-      ? `${CLIENT_FEATURES},${MESSAGE_REFS_FEATURE}` : CLIENT_FEATURES;
+    const features = withWorkLedger(delta.refs.length || this.messageRefs.active
+      ? `${CLIENT_FEATURES},${MESSAGE_REFS_FEATURE}` : CLIENT_FEATURES);
     // The answer named references it could not serve: sent again as its own call.
     let resent = false;
     let refusalText: string | undefined;
@@ -2294,7 +2295,7 @@ export class MemtreeClient {
         ...(streamed ? { "content-length": String(bytes.length) } : {}),
         "x-client": CLIENT_NAME,
         "x-client-version": CLIENT_VERSION,
-        "x-client-features": opts.features ?? CLIENT_FEATURES,
+        "x-client-features": opts.features ?? withWorkLedger(CLIENT_FEATURES),
         ...(opts.sessionId ? { "x-claude-code-session-id": opts.sessionId } : {}),
         ...(opts.clientMeta && Object.keys(opts.clientMeta).length
           ? { "x-client-meta": JSON.stringify(opts.clientMeta) }

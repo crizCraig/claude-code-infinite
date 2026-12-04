@@ -98,6 +98,7 @@ import {
   userMessagesQuery,
 } from "./memtree-handover.js";
 import { formatTime } from "./memtree-times.js";
+import { WORK_LEDGER_INSTRUCTION, workLedgerOn } from "./work-ledger.js";
 
 export const MEMTREE_MCP_SERVER_NAME = "memtree";
 /**
@@ -445,8 +446,10 @@ function directTools() {
 
 /** The MCP instructions: MEMTREE_MCP_INSTRUCTIONS (hybrid the default), or text's once opted out. */
 export function memtreeInstructions(env: NodeJS.ProcessEnv): string {
-  if (hybridSearchOn(env)) return MEMTREE_MCP_INSTRUCTIONS;
-  return replaceOnce(MEMTREE_MCP_INSTRUCTIONS, HYBRID_DEFAULT_INSTRUCTION, TEXT_DEFAULT_INSTRUCTION);
+  const text = hybridSearchOn(env) ? MEMTREE_MCP_INSTRUCTIONS
+    : replaceOnce(MEMTREE_MCP_INSTRUCTIONS, HYBRID_DEFAULT_INSTRUCTION, TEXT_DEFAULT_INSTRUCTION);
+  // CCC_WORK_LEDGER (work-ledger.ts): one opt-in sentence on using the server's ledger.
+  return workLedgerOn(env) ? `${text}\n\n${WORK_LEDGER_INSTRUCTION}` : text;
 }
 
 function replaceOnce(text: string, from: string, to: string): string {
