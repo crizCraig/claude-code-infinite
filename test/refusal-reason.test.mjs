@@ -140,13 +140,17 @@ const PREFIX_REFUSED_413 = {
 
 test("prefix mismatch MemTree refused: history changed, not over budget, no compact", () => {
   const cause = refusalCause(PREFIX_REFUSED_413, facts(PREFIX_REFUSED_413));
-  assert.deepEqual(cause, { kind: "history-mismatch" });
+  assert.deepEqual(cause, { kind: "refused-after-change", status: 413 });
   const text = refusalMessage(cause, { url: LINK });
   assert.doesNotMatch(text, /memtree-compact|context window|7\.6M/);
-  assert.equal(text, "Claude Code resent this session's earlier messages changed (e.g. it put " +
-    "back images it had removed) and MemTree couldn't match them to this session's memory. " +
-    "Compacting won't help: retry in a few minutes; if it keeps happening, /clear starts a " +
-    `new conversation (this one stays in MemTree). Session: ${LINK}`);
+  // Review r2 (Codex P2): neutral. A shorter history (a rewind) also misses the prefix
+  // before any message is compared, and the server may have matched the history and
+  // refused the newest message alone: ccc cannot tell, so it claims no server mismatch.
+  assert.doesNotMatch(text, /couldn't match|session's memory/);
+  assert.equal(text, "MemTree refused to compress this turn (HTTP 413) after this session's " +
+    "earlier messages changed (a rewind, an edit, or images put back). If the change is the " +
+    "cause, compacting won't help: retry in a few minutes; if it keeps happening, /clear " +
+    `starts a new conversation (this one stays in MemTree). Session: ${LINK}`);
   // A manual compact after it is the same refusal.
   const manual = { ...PREFIX_REFUSED_413, compaction: { mode: "manual", reason: "manual" } };
   assert.equal(refusalCause(manual, facts(manual)).kind, "over-budget",

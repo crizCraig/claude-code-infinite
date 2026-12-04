@@ -25,7 +25,8 @@ export type RefusalCause = {
     kind: "compress-failed";
     status?: number;
 } | {
-    kind: "history-mismatch";
+    kind: "refused-after-change";
+    status?: number;
 } | {
     kind: "over-budget";
     inputTokens: number;
