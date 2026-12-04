@@ -7,7 +7,7 @@
  */
 export declare const WORK_LEDGER_ENV = "CCC_WORK_LEDGER";
 export declare const WORK_LEDGER_FEATURE = "work-ledger";
-/** Appended to the MCP instructions when on; ~230 characters. */
+/** Appended to the MCP instructions when on; 206 characters. */
 export declare const WORK_LEDGER_INSTRUCTION: string;
 export declare function workLedgerOn(env?: NodeJS.ProcessEnv): boolean;
 /** `features` plus `work-ledger` when CCC_WORK_LEDGER is on. */

@@ -8,7 +8,7 @@
 export const WORK_LEDGER_ENV = "CCC_WORK_LEDGER";
 export const WORK_LEDGER_FEATURE = "work-ledger";
 
-/** Appended to the MCP instructions when on; ~230 characters. */
+/** Appended to the MCP instructions when on; 206 characters. */
 export const WORK_LEDGER_INSTRUCTION =
   "When the memory message has a work ledger: before acting on an item from it, read the " +
   "item's original lines (read_lines on its range); before declaring the work complete, " +
