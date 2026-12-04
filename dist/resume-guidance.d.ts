@@ -42,7 +42,10 @@ export declare const RESUME_GUIDANCE = "ccc: current MemTree guidance (replaces 
  * JSON string body of the announced block (`## memtree\n…`). The guidance
  * above never contains it (no `## memtree` heading), and a match counts only
  * on an `mcp_instructions_delta` line (ANNOUNCEMENT_MARKER before it on the
- * line), not in a tool result or a paste that quotes it.
+ * line), not in a tool result or a paste that quotes it. It keeps the block's closing
+ * quote (Claude Code writes each server's block as its own string, `addedBlocks`), so
+ * it matches only the complete block: the CCC_WORK_LEDGER announcement, which extends
+ * the default one, is not current for a process without it (review r2 P3).
  */
 export declare const ANNOUNCED_INSTRUCTIONS_NEEDLE: string;
 /**

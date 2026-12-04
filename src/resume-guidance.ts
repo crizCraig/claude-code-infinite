@@ -50,11 +50,14 @@ export const RESUME_GUIDANCE = `${RESUME_GUIDANCE_PREFIX}\n\n${MEMTREE_MCP_INSTR
  * JSON string body of the announced block (`## memtree\n…`). The guidance
  * above never contains it (no `## memtree` heading), and a match counts only
  * on an `mcp_instructions_delta` line (ANNOUNCEMENT_MARKER before it on the
- * line), not in a tool result or a paste that quotes it.
+ * line), not in a tool result or a paste that quotes it. It keeps the block's closing
+ * quote (Claude Code writes each server's block as its own string, `addedBlocks`), so
+ * it matches only the complete block: the CCC_WORK_LEDGER announcement, which extends
+ * the default one, is not current for a process without it (review r2 P3).
  */
 export const ANNOUNCED_INSTRUCTIONS_NEEDLE = JSON.stringify(
   `## memtree\n${MEMTREE_MCP_INSTRUCTIONS}`
-).slice(1, -1);
+).slice(1);
 /**
  * The guidance and the announcement needle for the instructions this process's MCP server
  * announces now: RESUME_GUIDANCE and ANNOUNCED_INSTRUCTIONS_NEEDLE (hybrid the default), or
@@ -65,7 +68,7 @@ export function resumeGuidance(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export function announcedInstructionsNeedle(env: NodeJS.ProcessEnv = process.env): string {
-  return JSON.stringify(`## memtree\n${memtreeInstructions(env)}`).slice(1, -1);
+  return JSON.stringify(`## memtree\n${memtreeInstructions(env)}`).slice(1);
 }
 
 /** An announcement line's marker is at most this far before its block. */

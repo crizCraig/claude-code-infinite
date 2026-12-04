@@ -43,3 +43,19 @@ test("the ledger guidance is added only with the ledger, short and generic", () 
   const search = MEMTREE_TOOLS.find((t) => t.name === "search");
   assert.ok(on.length + search.description.length < 5_150 + 260, on.length + search.description.length);
 });
+
+test("a flag-off resume does not take the ledger's announcement as current (review r2 P3)", async () => {
+  const { announcedInstructionsNeedle } = await import("../dist/resume-guidance.js");
+  // Claude Code writes each server's block as its own string (addedBlocks).
+  const line = (instructions) => JSON.stringify({
+    attachment: { type: "mcp_instructions_delta", addedNames: ["memtree"],
+      addedBlocks: [`## memtree\n${instructions}`], removedNames: [] },
+    type: "attachment",
+  });
+  const enabled = line(memtreeInstructions({ CCC_WORK_LEDGER: "1" }));
+  const disabled = line(memtreeInstructions({}));
+  assert.ok(!enabled.includes(announcedInstructionsNeedle({})), "off must not match the on text");
+  assert.ok(disabled.includes(announcedInstructionsNeedle({})));
+  assert.ok(enabled.includes(announcedInstructionsNeedle({ CCC_WORK_LEDGER: "1" })));
+  assert.ok(!disabled.includes(announcedInstructionsNeedle({ CCC_WORK_LEDGER: "1" })));
+});
