@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.41](https://github.com/crizCraig/claude-code-infinite/compare/v1.0.40...v1.0.41) (2026-12-04)
+
+
+### Bug Fixes
+
+* neutral message when MemTree refuses compress after history changed ([#102](https://github.com/crizCraig/claude-code-infinite/issues/102)) ([52c1f24](https://github.com/crizCraig/claude-code-infinite/commit/52c1f2447d1d7a4e111fd498c80a0a71956d133f))
+
 ## [1.0.40](https://github.com/crizCraig/claude-code-infinite/compare/v1.0.39...v1.0.40) (2026-12-01)
 
 
