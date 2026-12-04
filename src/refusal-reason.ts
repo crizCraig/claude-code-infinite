@@ -13,7 +13,8 @@
  * - rebuilding: Claude Code resent earlier messages changed (prefix mismatch), so the
  *   stored compressed start no longer applies and MemTree must compress afresh;
  * - compress-failed: MemTree answered with an error;
- * - history-mismatch: after a prefix mismatch MemTree refused the fresh compress (413), so
+ * - history-mismatch: after an earlier message changed (prefixMiss "prefix", not a system
+ *   prompt or cache-TTL rebuild) MemTree refused the fresh compress (413), so
  *   it could not match the changed history to the session's memory. 2026-12-03 (session
  *   cf649598): Claude Code put ~100 evicted images back; this showed as over-budget with a
  *   loose 7.6M-token bound and "run /ccc:memtree-compact", which can't help (it needs the
@@ -42,7 +43,7 @@ export type RefusalCause =
 
 /** The parts of a request's log record (reqlog MessagesRecord) a refusal is judged by. */
 export interface RefusalEvidence {
-  compaction?: { reason?: string };
+  compaction?: { reason?: string; prefixMiss?: string };
   compress?: {
     ok: boolean; timedOut: boolean; ms: number; refused?: true; status?: number;
     /** A large upload that spent its whole long budget (slow-upload.ts), not just slow. */
@@ -85,7 +86,10 @@ export function refusalCause(rec: RefusalEvidence, facts: RefusalFacts): Refusal
     return { kind: "rebuilding", ...defined({ secondsLeft: rec.indexLag?.etaSeconds }) };
   }
   if (failed) return { kind: "compress-failed", ...defined({ status: compress.status }) };
-  if (compress?.refused && rec.compaction?.reason === "prefix-mismatch") {
+  // Only an earlier message that changed (prefixMiss "prefix"): a changed system prompt or
+  // a cache-TTL rebuild also compress under "prefix-mismatch" but changed no history.
+  if (compress?.refused && rec.compaction?.reason === "prefix-mismatch" &&
+    rec.compaction.prefixMiss === "prefix") {
     return { kind: "history-mismatch" };
   }
   return { kind: "over-budget", inputTokens: facts.inputTokens,

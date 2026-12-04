@@ -35,6 +35,7 @@ export type RefusalCause = {
 export interface RefusalEvidence {
     compaction?: {
         reason?: string;
+        prefixMiss?: string;
     };
     compress?: {
         ok: boolean;

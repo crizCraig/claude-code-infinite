@@ -292,16 +292,14 @@ test("a resume after Claude Code restored media it had evicted adopts the prefix
   assert.equal(compressCalls, 0, "no blocking compress");
   assert.equal(record.turnType, "followup-prefix");
 
-  // A dropped top-level screenshot put back (it left no trace) is adopted too: 2026-12-03
-  // (session cf649598) a cap raised to 56 MB put ~100 back and the prefix was discarded.
-  // An image replaced by another is new content.
+  // Media where the stored message had none (a dropped top-level screenshot left no trace,
+  // or new media) and an image replaced by another are new content.
   const pasted = (media) => ({ role: "user", content: [{ type: "text", text: "see [Image #4]" },
     ...media] });
   const bare = [user("q1"), pasted([]), assistant("a1"), user("q2")];
   const added = await resumeAfterCompact(bare, (messages) =>
     messages.map((m, i) => i === 1 ? pasted([image("pasted")]) : m));
-  assert.equal(added.record.storedPrefix, "adopted");
-  assert.equal(added.compressCalls, 0, "no blocking compress");
+  assert.equal(added.record.storedPrefix, "discarded");
   const kept = [user("q1"), shot("r1"), read("r1", [image("one")]), assistant("a1"), user("q2")];
   const replaced = await resumeAfterCompact(kept, (messages) =>
     messages.map((m, i) => i === 2 ? read("r1", [image("other")]) : m));

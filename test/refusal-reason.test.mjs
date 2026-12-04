@@ -151,6 +151,14 @@ test("prefix mismatch MemTree refused: history changed, not over budget, no comp
   const manual = { ...PREFIX_REFUSED_413, compaction: { mode: "manual", reason: "manual" } };
   assert.equal(refusalCause(manual, facts(manual)).kind, "over-budget",
     "a refusal with no prefix mismatch on record stays over budget");
+  // Review r1 (Codex P2, Claude P3): only an earlier *message* that changed. A changed
+  // system prompt, or a cache-TTL rebuild (no prefixMiss), says nothing about history.
+  for (const compaction of [{ mode: "auto", reason: "prefix-mismatch", prefixMiss: "system" },
+    { mode: "auto", reason: "prefix-mismatch", prefixMiss: "session" },
+    { mode: "auto", reason: "prefix-mismatch" }]) {
+    const rec = { ...PREFIX_REFUSED_413, compaction };
+    assert.equal(refusalCause(rec, facts(rec)).kind, "over-budget", JSON.stringify(compaction));
+  }
 });
 
 test("the final 400 carries the given message; without one, the generic text", () => {
