@@ -23,6 +23,13 @@ import type { RequestLogSink } from "./reqlog.js";
 import type { PaymentLinkCache } from "./payment-link.js";
 import { type NetworkFailure } from "./network-failure.js";
 import { type Message } from "./turns.js";
+/**
+ * Non-secret identity of a backend, account and memory opt-ins (work-ledger.ts): a hash
+ * over the origin and a hash of the key, plus the opted-in memory features when any (so
+ * a persisted prefix built with them is never adopted without them, or the reverse;
+ * unchanged when none is on).
+ */
+export declare function storageIdentityFor(baseUrl: string, apiKey: string, env: NodeJS.ProcessEnv): string;
 export declare const CLIENT_NAME = "cc-infinite";
 /**
  * Sent as `x-client-features` on every MemTree call. `near-window-budget`: ccc lifts
@@ -476,9 +483,9 @@ export declare class MemtreeClient {
      */
     get lastCompressSuccessAt(): number;
     /**
-     * Non-secret identity of the MemTree backend and account this client uses:
-     * a hash over the origin and a hash of the key. Persisted state is valid only
-     * for the identity that wrote it (prefix-store.ts).
+     * Non-secret identity of the MemTree backend, account and memory opt-ins this
+     * client uses (storageIdentityFor). Persisted state is valid only for the
+     * identity that wrote it (prefix-store.ts).
      */
     get storageIdentity(): string;
     /** The budget for a compress with nothing else to send (no fallback). */

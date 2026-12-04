@@ -39,7 +39,20 @@ import {
   stripCcSystemReminders,
   type Message,
 } from "./turns.js";
-import { withWorkLedger } from "./work-ledger.js";
+import { memoryFeatureOptIns, withWorkLedger } from "./work-ledger.js";
+
+/**
+ * Non-secret identity of a backend, account and memory opt-ins (work-ledger.ts): a hash
+ * over the origin and a hash of the key, plus the opted-in memory features when any (so
+ * a persisted prefix built with them is never adopted without them, or the reverse;
+ * unchanged when none is on).
+ */
+export function storageIdentityFor(baseUrl: string, apiKey: string, env: NodeJS.ProcessEnv): string {
+  const keyHash = createHash("sha256").update(apiKey).digest("hex");
+  const optIns = memoryFeatureOptIns(env);
+  const tail = optIns.length ? `\n${optIns.join(",")}` : "";
+  return createHash("sha256").update(`${baseUrl}\n${keyHash}${tail}`).digest("hex");
+}
 
 export const CLIENT_NAME = "cc-infinite";
 /**
@@ -1203,13 +1216,12 @@ export class MemtreeClient {
   }
 
   /**
-   * Non-secret identity of the MemTree backend and account this client uses:
-   * a hash over the origin and a hash of the key. Persisted state is valid only
-   * for the identity that wrote it (prefix-store.ts).
+   * Non-secret identity of the MemTree backend, account and memory opt-ins this
+   * client uses (storageIdentityFor). Persisted state is valid only for the
+   * identity that wrote it (prefix-store.ts).
    */
   get storageIdentity(): string {
-    const keyHash = createHash("sha256").update(this.apiKey).digest("hex");
-    return createHash("sha256").update(`${this.baseUrl}\n${keyHash}`).digest("hex");
+    return storageIdentityFor(this.baseUrl, this.apiKey, process.env);
   }
 
   /** The budget for a compress with nothing else to send (no fallback). */
