@@ -4,9 +4,10 @@
  * time. Each variable adds its feature to x-client-features; the server honors it only
  * when its own setting is `allow` (or `on` for everyone), never by header alone.
  *
- * - CCC_WORK_LEDGER=1 → `work-ledger`: a list of the summarized session's work items
- *   (with the transcript lines of each write-up) at the top of the memory message; ccc
- *   adds one sentence to the memtree MCP instructions on using it.
+ * - CCC_WORK_LEDGER=1 → `work-ledger`: a list of the summarized session's work item ids,
+ *   each with the transcript lines of its first mention and largest write-up (no titles,
+ *   no statuses), at the top of the memory message; ccc adds one sentence to the memtree
+ *   MCP instructions on using it.
  * - CCC_RELEVANCE_RETENTION=1 → `relevance-retention`: the items' write-ups and the
  *   session's documents stay verbatim first, and the verbatim tail is capped (the active
  *   step kept).
@@ -28,9 +29,9 @@ const OPT_INS = [
     [TARGET_RATIO_ENV, TARGET_RATIO_FEATURE],
 ];
 /** Appended to the MCP instructions when CCC_WORK_LEDGER is on. */
-export const WORK_LEDGER_INSTRUCTION = "When the memory message has a work ledger, it does not say what is done: before " +
-    "treating an item as done, read its lines (read_lines on its range); before declaring " +
-    "the work complete, account for each ledger item.";
+export const WORK_LEDGER_INSTRUCTION = "When the memory message has a work ledger, it only says where to look: read an " +
+    "item's lines (read_lines on its ranges) before acting on it or treating it as done; " +
+    "before declaring the work complete, account for each ledger item.";
 function envOn(env, name) {
     return ["1", "on", "true", "yes"].includes(String(env[name] ?? "").trim().toLowerCase());
 }

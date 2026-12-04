@@ -35,7 +35,7 @@ test("the ledger guidance is added only with the ledger, short and generic", () 
   const on = memtreeInstructions({ CCC_WORK_LEDGER: "1" });
   assert.ok(on.startsWith(MEMTREE_MCP_INSTRUCTIONS) && on.endsWith(WORK_LEDGER_INSTRUCTION), on.slice(-300));
   assert.match(WORK_LEDGER_INSTRUCTION, /read_lines/);
-  assert.match(WORK_LEDGER_INSTRUCTION, /does not say what is done/);
+  assert.match(WORK_LEDGER_INSTRUCTION, /only says where to look/);
   assert.doesNotMatch(WORK_LEDGER_INSTRUCTION, /open/);
   // Within the instructions' length budget (memtree-tools.test.mjs: 5,150 with the search
   // description) plus at most 260 characters for this opt-in sentence.

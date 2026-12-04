@@ -4,9 +4,10 @@
  * time. Each variable adds its feature to x-client-features; the server honors it only
  * when its own setting is `allow` (or `on` for everyone), never by header alone.
  *
- * - CCC_WORK_LEDGER=1 → `work-ledger`: a list of the summarized session's work items
- *   (with the transcript lines of each write-up) at the top of the memory message; ccc
- *   adds one sentence to the memtree MCP instructions on using it.
+ * - CCC_WORK_LEDGER=1 → `work-ledger`: a list of the summarized session's work item ids,
+ *   each with the transcript lines of its first mention and largest write-up (no titles,
+ *   no statuses), at the top of the memory message; ccc adds one sentence to the memtree
+ *   MCP instructions on using it.
  * - CCC_RELEVANCE_RETENTION=1 → `relevance-retention`: the items' write-ups and the
  *   session's documents stay verbatim first, and the verbatim tail is capped (the active
  *   step kept).
