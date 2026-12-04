@@ -147,10 +147,13 @@ test("prefix mismatch MemTree refused: history changed, not over budget, no comp
   // before any message is compared, and the server may have matched the history and
   // refused the newest message alone: ccc cannot tell, so it claims no server mismatch.
   assert.doesNotMatch(text, /couldn't match|session's memory/);
+  // Review r3 (Codex P2): a plain 413 can come before the changed turns were accepted for
+  // indexing, so nothing promises they are kept.
+  assert.doesNotMatch(text, /stays in MemTree|won't help/);
   assert.equal(text, "MemTree refused to compress this turn (HTTP 413) after this session's " +
-    "earlier messages changed (a rewind, an edit, or images put back). If the change is the " +
-    "cause, compacting won't help: retry in a few minutes; if it keeps happening, /clear " +
-    `starts a new conversation (this one stays in MemTree). Session: ${LINK}`);
+    "earlier messages changed (a rewind, an edit, or images put back). Retry in a few " +
+    "minutes; if it keeps happening, /clear (or start a new session) and search MemTree for " +
+    `what it indexed of this one. Session: ${LINK}`);
   // A manual compact after it is the same refusal.
   const manual = { ...PREFIX_REFUSED_413, compaction: { mode: "manual", reason: "manual" } };
   assert.equal(refusalCause(manual, facts(manual)).kind, "over-budget",

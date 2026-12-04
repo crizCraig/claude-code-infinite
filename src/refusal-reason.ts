@@ -122,8 +122,8 @@ function causeText(cause: RefusalCause): string {
       return "MemTree refused to compress this turn" +
         `${cause.status ? ` (HTTP ${cause.status})` : ""} ` +
         "after this session's earlier messages changed (a rewind, an edit, or images put " +
-        "back). If the change is the cause, compacting won't help: retry in a few minutes; if " +
-        "it keeps happening, /clear starts a new conversation (this one stays in MemTree).";
+        "back). Retry in a few minutes; if it keeps happening, /clear (or start a new " +
+        "session) and search MemTree for what it indexed of this one.";
     case "over-budget":
       return `MemTree couldn't fit this request (~${tokensText(cause.inputTokens)} tokens) in ` +
         `the model's ${tokensText(cause.contextTokens)}-token context window. ` +
