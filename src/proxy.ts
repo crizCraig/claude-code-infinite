@@ -5610,7 +5610,7 @@ function indexTurn(args: {
   const send = (mode?: DeferredSend) => opts.memtree.indexInBackground(args.hash,
     args.msgsForMemtree, args.modelContextLimit, sessionId, args.clientMeta,
     transcriptTimesFor(opts, sessionId, agentAttributionId(req)),
-    mode === "final" ? { finalIndex: true } : mode === "flush" ? { force: true } : {});
+    mode === "final" ? { finalIndex: true, agentId } : mode === "flush" ? { force: true } : {});
   // Only a request with its own agent id (the one SubagentStop names) waits for its end; one
   // attributed by its parent's id only is indexed per turn as before.
   const agentId = firstNonEmptyHeader(req, "x-claude-code-agent-id");

@@ -4080,7 +4080,7 @@ const DEFERRED_AGENT_INDEX_MAX = 64;
  */
 function indexTurn(args) {
     const { opts, state, req, sessionId } = args;
-    const send = (mode) => opts.memtree.indexInBackground(args.hash, args.msgsForMemtree, args.modelContextLimit, sessionId, args.clientMeta, transcriptTimesFor(opts, sessionId, agentAttributionId(req)), mode === "final" ? { finalIndex: true } : mode === "flush" ? { force: true } : {});
+    const send = (mode) => opts.memtree.indexInBackground(args.hash, args.msgsForMemtree, args.modelContextLimit, sessionId, args.clientMeta, transcriptTimesFor(opts, sessionId, agentAttributionId(req)), mode === "final" ? { finalIndex: true, agentId } : mode === "flush" ? { force: true } : {});
     // Only a request with its own agent id (the one SubagentStop names) waits for its end; one
     // attributed by its parent's id only is indexed per turn as before.
     const agentId = firstNonEmptyHeader(req, "x-claude-code-agent-id");

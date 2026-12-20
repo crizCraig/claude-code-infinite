@@ -775,6 +775,8 @@ async function main() {
   const memtree = new MemtreeClient({
     baseUrl: memtreeBaseUrl,
     apiKey: polychatApiKey,
+    finalRetry: memtreeOff || checked.check === "invalid" ? undefined
+      : { queue: path.join(getConfigDir(), "final-retries") },
     debug: isDebugMode,
     reqlog: observedLog,
     // Mutable below: a failed config write withdraws it before any call.

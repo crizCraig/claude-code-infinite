@@ -83,6 +83,7 @@ export async function startDesktopService(opts) {
     const innerToken = randomBytes(24).toString("hex");
     const newMemtree = () => new MemtreeClient({
         baseUrl: opts.memtreeBaseUrl,
+        finalRetry: { queue: path.join(opts.paths.dir, "final-retries") },
         apiKey: opts.apiKey,
         debug: opts.debug,
         reqlog,

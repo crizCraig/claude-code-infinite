@@ -17,6 +17,7 @@
  * stale compression result.
  */
 import { type TreeLink } from "./tree-tokens.js";
+import { type IndexAnswer, type RetryOptions } from "./final-retry.js";
 import { type FinalReplyReader } from "./final-index.js";
 import type { MessageTimes, MessageUsage } from "./transcript-usage.js";
 import type { RequestLogSink } from "./reqlog.js";
@@ -60,6 +61,7 @@ export declare const FINAL_INDEX_IDLE_MS: number;
 /** Sessions finalized at exit at most (newest first), inside the 2 s drain. */
 export declare const FINAL_INDEX_EXIT_SESSIONS = 3;
 export interface MemtreeOptions {
+    finalRetry?: RetryOptions;
     baseUrl: string;
     apiKey: string;
     compressTimeoutMs?: number;
@@ -158,7 +160,7 @@ export interface CompressRequestMeta {
      */
     timeoutMs?: number;
 }
-export interface CompressResult {
+export interface CompressResult extends IndexAnswer {
     /** Processed (compressed) messages from the server; system role may be included. */
     messages: Message[];
     /**
@@ -399,7 +401,9 @@ export declare class MemtreeClient {
     private readonly mainConversations;
     /** Session → its final index waiting for the session to stay idle. */
     private readonly pendingFinals;
-    /** Session → hash of the conversation its last final index sent. */
+    private readonly retries?;
+    private retryRunning;
+    /** Session → hash of its last acknowledged final index. */
     private readonly finalIndexed;
     private readonly finalPreparing;
     private finalDrainDeadline;
@@ -497,6 +501,7 @@ export declare class MemtreeClient {
         body: Buffer;
     }>;
     constructor(opts: MemtreeOptions);
+    private retryFinalIndex;
     static hashMessages(messages: Message[]): string;
     /**
      * Whether compress(hash, limit, meta) would answer without contacting the server: an
@@ -571,6 +576,7 @@ export declare class MemtreeClient {
     options?: {
         force?: boolean;
         finalIndex?: boolean;
+        agentId?: string;
     }): void;
     /**
      * At most one background index call per conversation. Each call carries the whole
@@ -683,7 +689,7 @@ export declare class MemtreeClient {
      * upload with EHOSTUNREACH after 89 s, ~1 MB sent (2026-10-28), and the turn went without
      * memory. Only before the whole body was handed over: after that MemTree may already be
      * compressing (and billing) it, and a second call would be a second compression.
-     * Index-only calls are not retried: the next turn sends their history again.
+     * Ordinary index calls wait for the next turn. Finals use final-retry.ts.
      */
     private postRetryingDrop;
     /**

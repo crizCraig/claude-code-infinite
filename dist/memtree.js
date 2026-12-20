@@ -18,6 +18,7 @@
  */
 import { createHash } from "node:crypto";
 import { treeLink } from "./tree-tokens.js";
+import { FinalRetries, accepted } from "./final-retry.js";
 import { prepareFinalMessages, readFinalReply } from "./final-index.js";
 import { createRequire } from "node:module";
 import { usageDashboardUrl } from "./usage-link.js";
@@ -826,7 +827,9 @@ export class MemtreeClient {
     mainConversations = new Map();
     /** Session → its final index waiting for the session to stay idle. */
     pendingFinals = new Map();
-    /** Session → hash of the conversation its last final index sent. */
+    retries;
+    retryRunning = false;
+    /** Session → hash of its last acknowledged final index. */
     finalIndexed = new Map();
     finalPreparing = new Map();
     finalDrainDeadline;
@@ -986,6 +989,25 @@ export class MemtreeClient {
         this.memtreeTools = opts.memtreeTools || undefined;
         this.paymentLinks = opts.paymentLinks;
         this.messageRefs = new MessageRefs(opts.messageRefs ?? process.env.CCC_MEMTREE_DELTA === "1");
+        if (opts.finalRetry) {
+            this.retries = new FinalRetries(opts.finalRetry, this.baseUrl, this.storageIdentity);
+            this.retryFinalIndex();
+        }
+    }
+    retryFinalIndex() {
+        if (!this.retries || this.retryRunning || this.backgroundClosing)
+            return;
+        this.retryRunning = true;
+        const controller = new AbortController();
+        const operation = this.retries.retry(controller.signal, normalizeMessagesForMemtree, (messages, row) => this.callContextMemory(messages, row.limit, {
+            sessionId: row.session, indexOnly: true, finalIndex: true,
+            clientMeta: row.agent ? { agent_id: row.agent, lane: "subagent" } : { lane: "main" },
+            signal: controller.signal, timeoutMs: INDEX_TIMEOUT_MS,
+        })).catch(() => undefined).finally(() => {
+            this.retryRunning = false;
+            this.backgroundIndexes.delete(operation);
+        });
+        this.backgroundIndexes.set(operation, controller);
     }
     static hashMessages(messages) {
         return createHash("sha256")
@@ -1170,7 +1192,8 @@ export class MemtreeClient {
             return;
         const lane = indexLaneKey(sessionId, messages);
         const job = { messages, modelContextLimit,
-            opts: { sessionId, clientMeta, messageTimesFor, ...(final ? { finalIndex: true } : {}) } };
+            opts: { sessionId, clientMeta, messageTimesFor,
+                ...(final ? { finalIndex: true, agentId: options.agentId, indexKey } : {}) } };
         this.releaseHeldIndex(lane, job);
         // Held back is not sent: a later (or forced) call of the same history still goes.
         if (!options.force && !final && this.tooLittleNewText(lane, job)) {
@@ -1337,6 +1360,7 @@ export class MemtreeClient {
     noteMainActivity(sessionId) {
         if (sessionId === undefined)
             return;
+        this.retryFinalIndex();
         this.cancelFinalIndex(sessionId);
         this.finalPreparing.get(sessionId)?.abort();
     }
@@ -1412,13 +1436,18 @@ export class MemtreeClient {
             this.finalIndexed.get(sessionId) === prepared.key)
             return;
         signal.throwIfAborted();
-        this.finalIndexed.set(sessionId, prepared.key);
         const messageTimes = conversation.messageTimesFor?.(prepared.retained);
-        await this.callContextMemory(prepared.messages, conversation.modelContextLimit, {
+        const send = () => this.callContextMemory(prepared.messages, conversation.modelContextLimit, {
             sessionId, clientMeta: conversation.clientMeta, messageTimes,
             indexOnly: true, finalIndex: true, signal, timeoutMs: INDEX_TIMEOUT_MS,
             serializedMessages: prepared.serialized, serializedImageRefs: prepared.refs,
         });
+        const ok = this.retries
+            ? await this.retries.submit(sessionId, undefined, prepared.messages, conversation.modelContextLimit, send)
+            : accepted(await send());
+        if (ok && this.mainConversations.get(sessionId) === conversation) {
+            this.finalIndexed.set(sessionId, prepared.key);
+        }
     }
     submitIndexOnly(messages, modelContextLimit, opts) {
         const stripped = [];
@@ -1431,7 +1460,7 @@ export class MemtreeClient {
             }
         }
         const controller = new AbortController();
-        const operation = this.callContextMemory(stripped, modelContextLimit, {
+        const send = () => this.callContextMemory(stripped, modelContextLimit, {
             timeoutMs: INDEX_TIMEOUT_MS,
             indexOnly: true,
             finalIndex: opts.finalIndex,
@@ -1441,10 +1470,22 @@ export class MemtreeClient {
             messageTimes: opts.messageTimesFor?.(retained),
             sessionId: opts.sessionId,
             clientMeta: opts.clientMeta,
-        })
-            .then(() => true, (err) => {
+        });
+        const delivered = opts.finalIndex && opts.sessionId && this.retries
+            ? this.retries.submit(opts.sessionId, opts.agentId, stripped, modelContextLimit, send)
+            // A small ordinary turn is still a valid upload baseline. Its next turn
+            // or final will carry the tail. A refused final is never a baseline.
+            : send().then(answer => accepted(answer) ||
+                (!opts.finalIndex && answer?.index_reason === "below_threshold"));
+        const operation = delivered
+            .catch(err => {
             this.log(`background indexing failed (ignored): ${err?.message ?? err}`);
             return false;
+        })
+            .then(ok => {
+            if (!ok && opts.indexKey)
+                this.indexedHashes.delete(opts.indexKey);
+            return ok;
         })
             .finally(() => {
             this.backgroundIndexes.delete(operation);
@@ -1848,7 +1889,7 @@ export class MemtreeClient {
      * upload with EHOSTUNREACH after 89 s, ~1 MB sent (2026-10-28), and the turn went without
      * memory. Only before the whole body was handed over: after that MemTree may already be
      * compressing (and billing) it, and a second call would be a second compression.
-     * Index-only calls are not retried: the next turn sends their history again.
+     * Ordinary index calls wait for the next turn. Finals use final-retry.ts.
      */
     async postRetryingDrop(payload, opts, signal) {
         const upload = { done: false };
