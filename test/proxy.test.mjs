@@ -12171,7 +12171,7 @@ test("StopFailure carries only main-turn advice and never indexes a missing answ
   let indexes = 0;
   let calls = 0;
   memtree.scheduleFinalIndex = () => { indexes++; };
-  const proxy = await startProxy({ memtree, stopNotice: async () => "advice " + ++calls });
+  const proxy = await startProxy({ memtree, stopNotice: () => "advice " + ++calls });
   t.after(() => proxy.close());
   await armMainTurn(proxy, "hi");
   const stop = { hook_event_name: "StopFailure", prompt_id: "prompt-main" };

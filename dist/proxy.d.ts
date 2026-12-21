@@ -180,8 +180,6 @@ export interface ProxyOptions {
      * MemTree calls, and successful notice claims; omitted means no logging.
      */
     reqlog?: RequestLogSink;
-    /** In-memory comparison only. Never add a credential fingerprint to a log record. */
-    observeLogin?: (record: MessagesRecord, fingerprint: string) => void;
     /**
      * Where the MemTree page link is shown (default "turn"):
      * - "turn": `• MemTree · <url>` once at the end of a user turn (Stop), and
@@ -262,7 +260,7 @@ export interface ProxyOptions {
      */
     promptSubmitNotice?: () => string | undefined;
     /** Main turn refusal advice, after Stop or StopFailure. */
-    stopNotice?: (event: "Stop" | "StopFailure") => Promise<string | undefined>;
+    stopNotice?: (event: "Stop" | "StopFailure") => string | undefined;
     /**
      * Opens `/memtree-view`'s link in the user's browser (open-url.ts). The CLI
      * passes it only for interactive local sessions (not `-p`, SSH or CI);
@@ -406,7 +404,7 @@ interface ProxyState {
     /** ProxyOptions.promptSubmitNotice. */
     promptSubmitNotice?: () => string | undefined;
     /** Main turn refusal advice, after Stop or StopFailure. */
-    stopNotice?: (event: "Stop" | "StopFailure") => Promise<string | undefined>;
+    stopNotice?: (event: "Stop" | "StopFailure") => string | undefined;
     /** ProxyOptions.openUrl. */
     openUrl?: UrlOpener;
     /** ProxyOptions.projectTrees. */

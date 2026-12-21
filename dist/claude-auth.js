@@ -6,17 +6,15 @@
  *
  * No secret or account identifier is ever kept or sent. At startup the answer
  * comes from env variable names being set, settings keys being present and
- * `~/.claude.json` naming an `oauthAccount` (compared locally to detect changes).
+ * `~/.claude.json` naming an `oauthAccount` (whose contents are not read out).
  * Once Claude Code sends a request through the proxy, its auth header's shape
  * decides it: an OAuth token (`sk-ant-oat…`) is a subscription, an
  * `x-api-key` or `sk-ant-api…` bearer is an API key. Only that classification
  * leaves this module.
  */
 import * as fs from "node:fs";
-import { createHmac, randomBytes } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
-import { creditAdviceText } from "./claude-plan-warning.js";
 /** "none": Claude Code says nobody is signed in (claude-auth-status.ts); "unknown": can't tell. */
 export const CLAUDE_AUTH_TYPES = [
     "subscription", "api_key", "bedrock", "vertex", "foundry", "none", "unknown",
@@ -118,12 +116,10 @@ export function claudePlanFromConfig(opts = {}) {
     const dir = nonEmpty(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : null;
     const global = read(dir ? path.join(dir, ".claude.json") : path.join(home, ".claude.json"));
     const fromGlobal = planFrom(stringField(global, "organizationType"), stringField(global, "organizationRateLimitTier"));
-    if (fromGlobal !== "unknown" && fromGlobal !== "free")
+    if (fromGlobal !== "unknown")
         return fromGlobal;
     const credentials = read(path.join(dir ?? path.join(home, ".claude"), ".credentials.json"));
-    const type = loginJson(credentials)?.claudeAiOauth?.subscriptionType;
-    const fromCredentials = typeof type === "string" ? planFrom(type, undefined) : "unknown";
-    return fromCredentials === "unknown" ? fromGlobal : fromCredentials;
+    return planFrom(stringField(credentials, "subscriptionType"), undefined);
 }
 /** The sign-in type a request's auth headers show, or undefined when they show none. */
 export function claudeAuthFromHeaders(headers) {
@@ -149,57 +145,25 @@ export function upstreamErrorCode(body) {
     catch {
         return undefined;
     }
-    const message = typeof error?.message === "string" ? error.message : "";
     if (error?.code === CREDIT_BALANCE_TOO_LOW || error?.type === CREDIT_BALANCE_TOO_LOW ||
-        /credit balance (?:is )?too low/i.test(message))
+        (typeof error?.message === "string" && /^(?:your )?credit balance (?:is )?too low\b/i.test(error.message))) {
         return CREDIT_BALANCE_TOO_LOW;
-    if (error?.code === "no_plan" || error?.type === "no_plan" ||
-        /^(?:you (?:do not|don't) have (?:an? )?(?:active )?|no (?:active )?)Claude (?:plan|subscription)\b/i.test(message)) {
-        return "no_plan";
     }
     return undefined;
 }
-/**
- * Printed once when Anthropic answered credit_balance_too_low, whatever the
- * sign-in: an Anthropic Console login sends an OAuth token just like a plan.
- */
-export function creditNoticeText(color, source) {
-    return creditAdviceText(color, source);
+/** Claude Code truncates long status rows. Hooks and exit use the same words on one line. */
+export const CREDIT_NOTICE_ROWS = [
+    "Your Anthropic account has no credit for this request.",
+    "If you have Claude Pro or Max, sign in with /login.",
+    "Otherwise, add API credit: https://platform.claude.com/settings/billing",
+];
+export function creditNoticeText(color) {
+    const text = CREDIT_NOTICE_ROWS.join(" ");
+    return color ? `\x1b[33m${text}\x1b[39m` : text;
 }
 // ---------------------------------------------------------------------------
 // Config files
 // ---------------------------------------------------------------------------
-/** Only compare within this process. Never write fingerprints to logs or diagnostics. */
-const comparisonKey = randomBytes(32);
-export function loginFingerprint(value) {
-    return createHmac("sha256", comparisonKey).update(value).digest("hex");
-}
-export function loginFiles(opts) {
-    const env = opts.env ?? process.env;
-    const dir = claudeConfigDir(env, opts.homedir);
-    return [globalConfigPath(env, opts.homedir), path.join(dir, ".credentials.json"),
-        ...settingsFiles(dir, opts.cwd ?? process.cwd())];
-}
-function loginJson(text) {
-    try {
-        return text && JSON.parse(text.replace(/^\uFEFF/, ""));
-    }
-    catch {
-        return undefined;
-    }
-}
-/** Ignore unrelated writes to Claude Code's global config and settings. */
-export function fileLoginFingerprint(opts) {
-    const read = opts.readFile ?? readTextOrNull;
-    const [global, credentials, ...settings] = loginFiles(opts);
-    const json = (file) => loginJson(read(file));
-    const config = json(global);
-    return loginFingerprint(JSON.stringify([
-        config?.oauthAccount, config?.organizationType, config?.organizationRateLimitTier,
-        config?.primaryApiKey, config?.customApiKeyResponses, json(credentials)?.claudeAiOauth,
-        ...settings.map(file => json(file)?.apiKeyHelper),
-    ]));
-}
 function settingsFiles(configDir, cwd) {
     return [
         path.join(configDir, "settings.json"),

@@ -371,9 +371,10 @@ export declare function supportsMessageDisplay(versionOutput: string): boolean;
  * session files, never promote project commands to trusted --settings, and
  * leave an explicit --settings alone (Claude uses only the last one).
  */
-export declare function planStatusLine(dir: string, settings: string): {
+export declare function creditStatusLine(dir: string, settings: string, platform?: NodeJS.Platform): {
     file: string;
-    show: (line?: string) => void;
+    show: (line: string) => void;
+    clear: () => boolean;
 } | undefined;
 export {};
 //# sourceMappingURL=hooks.d.ts.map

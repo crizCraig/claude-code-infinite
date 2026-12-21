@@ -8,6 +8,7 @@ import path from "node:path";
 import {
   NoticeDeliveryQueue,
   createSessionNoticePlugin,
+  creditStatusLine,
   parseNoticeHookInput,
   supportsMessageDisplay,
   terminalSupportsColor,
@@ -781,22 +782,29 @@ test("without an intro installed the first link is the routine one", () => {
   assert.equal(queue.claim(stop()).systemMessage, "• MemTree · this session's memory map\n  https://x/m/1 ↗");
 });
 
-test("session status advice preserves a custom command's input, output and settings", async t => {
-  const { planStatusLine } = await import("../dist/hooks.js");
+test("session status advice preserves a custom command's input, output and settings",
+  { skip: process.platform === "win32" }, t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ccc's status 日本語 "));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const settings = path.join(dir, "settings.json");
   const original = JSON.stringify({ statusLine: { type: "command", command: "cat", padding: 2 } });
   fs.writeFileSync(settings, original);
-  const status = planStatusLine(dir, settings);
+  const status = creditStatusLine(dir, settings);
   const { statusLine } = JSON.parse(fs.readFileSync(status.file, "utf8"));
   const render = () => execSync(statusLine.command, { input: "custom", encoding: "utf8",
-    shell: process.platform === "win32" ? "bash.exe" : "/bin/sh" });
+    shell: "/bin/sh" });
   assert.equal(render(), "custom");
   status.show("Add credit");
   assert.equal(render(), "Add credit\ncustom");
-  status.show();
+  assert.equal(status.clear(), true);
   assert.equal(render(), "custom");
   assert.equal(statusLine.padding, 2);
   assert.equal(fs.readFileSync(settings, "utf8"), original);
+});
+
+test("Windows skips the POSIX credit status command", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ccc-windows-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.equal(creditStatusLine(dir, path.join(dir, "settings.json"), "win32"), undefined);
+  assert.deepEqual(fs.readdirSync(dir), []);
 });

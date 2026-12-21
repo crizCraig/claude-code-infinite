@@ -101,8 +101,7 @@ async function installClaude(deps, platform) {
     if (found) {
         deps.record("install_succeeded", { ms, claude_found: found.source });
         deps.print("\n✔ Claude Code is installed. When it starts, " +
-            "choose \"Claude account with subscription\" and sign in with Claude Pro or Max, " +
-            "or use an Anthropic API key with credit (billed per token).\n");
+            "it asks you to sign in to your Claude account the first time.\n");
         return found;
     }
     const reason = run.error ? "spawn" : run.code !== 0 ? "exit" : "not_found";

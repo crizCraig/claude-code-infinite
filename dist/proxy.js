@@ -79,7 +79,7 @@ import { PROJECT_TREES_HOOK_SUFFIX, RESUME_GUIDANCE_HOOK_SUFFIX, SUBAGENT_RESULT
 import { conservativeBodyTokens } from "./token-estimate.js";
 import { bodyImages } from "./image-tokens.js";
 import { bodyShape, prefixDigest } from "./body-shape.js";
-import { claudeAuthFromHeaders, loginFingerprint, upstreamErrorCode } from "./claude-auth.js";
+import { claudeAuthFromHeaders, upstreamErrorCode } from "./claude-auth.js";
 import { rateLimitFromResponse } from "./rate-limit.js";
 import { requestThreadType, threadUnsupportedBody, ThreadRefusals, } from "./thread-backstop.js";
 import { approxTokensFromBytes, mergeUsageFromJsonBody, mergeUsageFromSseEvent, } from "./reqlog.js";
@@ -1249,7 +1249,7 @@ onlyEvent) {
         // delivery callback could enqueue a notice after Stop returned.
         state.mainPromptGeneration++;
         // Subagent lifetimes are independent; only their own stop events retire them.
-        const advice = await state.stopNotice?.(parsed.hook_event_name);
+        const advice = state.stopNotice?.(parsed.hook_event_name);
         if (advice) {
             const existing = output && "systemMessage" in output ? output.systemMessage : undefined;
             output = { systemMessage: existing ? existing + "\n" + advice : advice };
@@ -1477,11 +1477,6 @@ async function handleMessages(req, res, opts, upstream, state) {
     const notConversation = isAwaySummary ? undefined : notSessionConversation(body, clientInfo);
     if (notConversation)
         rec.notConversation = notConversation;
-    if (isMainRequest && !notConversation && opts.observeLogin) {
-        const credential = req.headers["x-api-key"] ?? req.headers.authorization;
-        if (credential)
-            opts.observeLogin(rec, loginFingerprint(String(credential)));
-    }
     const requestSizeKey = laneSizeKey(req, requestRouteKey, body.model);
     const hold = indexHolds.get(rec);
     if (hold) {

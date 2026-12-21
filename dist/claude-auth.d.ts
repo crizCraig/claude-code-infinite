@@ -6,7 +6,7 @@
  *
  * No secret or account identifier is ever kept or sent. At startup the answer
  * comes from env variable names being set, settings keys being present and
- * `~/.claude.json` naming an `oauthAccount` (compared locally to detect changes).
+ * `~/.claude.json` naming an `oauthAccount` (whose contents are not read out).
  * Once Claude Code sends a request through the proxy, its auth header's shape
  * decides it: an OAuth token (`sk-ant-oat…`) is a subscription, an
  * `x-api-key` or `sk-ant-api…` bearer is an API key. Only that classification
@@ -20,7 +20,7 @@ export declare const CLAUDE_PLANS: readonly ["free", "pro", "max", "max_5x", "ma
 export type ClaudePlan = (typeof CLAUDE_PLANS)[number];
 /** Anthropic's 400 for an API key whose organization has no credit left. */
 export declare const CREDIT_BALANCE_TOO_LOW = "credit_balance_too_low";
-export type UpstreamErrorCode = typeof CREDIT_BALANCE_TOO_LOW | "no_plan";
+export type UpstreamErrorCode = typeof CREDIT_BALANCE_TOO_LOW;
 /** What makes Claude Code bill an API key ahead of a `/login`, by name only. */
 export type ApiKeySource = "ANTHROPIC_AUTH_TOKEN" | "ANTHROPIC_API_KEY" | "apiKeyHelper";
 /** An API key Claude Code uses (or, `asks`, will ask to use) ahead of a Claude.ai login. */
@@ -71,15 +71,9 @@ export declare function claudePlanFromConfig(opts?: ClaudeAuthOptions): ClaudePl
 export declare function claudeAuthFromHeaders(headers: Record<string, string | string[] | undefined>): ClaudeAuthType | undefined;
 /** A known Anthropic error in a JSON error body, by code; undefined otherwise. */
 export declare function upstreamErrorCode(body: Buffer | string): UpstreamErrorCode | undefined;
-/**
- * Printed once when Anthropic answered credit_balance_too_low, whatever the
- * sign-in: an Anthropic Console login sends an OAuth token just like a plan.
- */
-export declare function creditNoticeText(color: boolean, source?: ApiKeySource): string;
-export declare function loginFingerprint(value: string): string;
-export declare function loginFiles(opts: ClaudeAuthOptions): string[];
-/** Ignore unrelated writes to Claude Code's global config and settings. */
-export declare function fileLoginFingerprint(opts: ClaudeAuthOptions): string;
+/** Claude Code truncates long status rows. Hooks and exit use the same words on one line. */
+export declare const CREDIT_NOTICE_ROWS: readonly ["Your Anthropic account has no credit for this request.", "If you have Claude Pro or Max, sign in with /login.", "Otherwise, add API credit: https://platform.claude.com/settings/billing"];
+export declare function creditNoticeText(color: boolean): string;
 /** "claude_max" + "default_claude_max_20x" → "max_20x"; "pro" → "pro". */
 export declare function planFrom(type: string | undefined, rateTier: string | undefined): ClaudePlan;
 //# sourceMappingURL=claude-auth.d.ts.map

@@ -27,7 +27,7 @@ import { StatusLinkFiles } from "./status-link.js";
 import { statusLineWantsLink, statuslinePaths } from "./statusline.js";
 import { autoInstallStatusline } from "./statusline-auto.js";
 import { ClaudeTranscriptUsage } from "./transcript-usage.js";
-import { createSessionNoticePlugin, planStatusLine, createSubagentHookPlugin, supportsMessageDisplay, terminalSupportsColor, withSessionNoticePluginArgs, } from "./hooks.js";
+import { createSessionNoticePlugin, creditStatusLine, createSubagentHookPlugin, supportsMessageDisplay, terminalSupportsColor, withSessionNoticePluginArgs, } from "./hooks.js";
 import { CLIENT_NAME, CLIENT_VERSION, MemtreeClient } from "./memtree.js";
 import { RequestLogger } from "./reqlog.js";
 import { memtreeOffNoticeText, startupNoticeText, updateInstalledNoticeText, updateNoticeText, } from "./notices.js";
@@ -56,11 +56,10 @@ import { PACKAGE_DIR, detectInstallMethod, takeUnreportedOutcome, updateFiles, }
 import { claudeDesktopInstalled, claudeDesktopOnlyText, claudeMissingText, cwdHintText, locateClaude, withClaudeOnPath, } from "./claude-locate.js";
 import { INSTALL_PROMPT_ENV, offerClaudeInstall, runInstaller } from "./claude-install.js";
 import { RateLimitNotices, rateLimitNoticeText } from "./rate-limit.js";
-import { apiKeyOverride, claudeAuthFromConfig, claudePlanFromConfig, claudeSubscriptionLogin, creditNoticeText, CREDIT_BALANCE_TOO_LOW, envApiKeySet, fileLoginFingerprint, } from "./claude-auth.js";
-import { CreditRefusalMemory, creditAdviceApplies, PAID_PLANS, isInfoOnlyRun, readSeenClaudeAuth, writeSeenClaudeAuth, } from "./claude-plan-warning.js";
+import { apiKeyOverride, claudeAuthFromConfig, claudePlanFromConfig, claudeSubscriptionLogin, CREDIT_NOTICE_ROWS, creditNoticeText, envApiKeySet, } from "./claude-auth.js";
+import { CreditRefusalMemory, isInfoOnlyRun, readSeenClaudeAuth, writeSeenClaudeAuth, } from "./claude-plan-warning.js";
 import { probeAnswersForSession, probeClaudeAuthStatus, skippedProbe, } from "./claude-auth-status.js";
 import { mayWaitForEnter, presentSignInNotice, sessionProbe, signInNotice, signInNoticeApplies, SignInTracker, } from "./sign-in-notice.js";
-import { SessionPlanHelp } from "./session-plan-help.js";
 import { exitResumeHint } from "./resume-hint.js";
 import { browserOpener, urlOpenerFor } from "./open-url.js";
 import { desktopServiceDownLine, runDesktopCommand } from "./desktop-command.js";
@@ -245,6 +244,7 @@ function askLine(question) {
 /**
  * Record what `claude auth status` said, then show the sign-in message when one
  * applies (sign-in-notice.ts). Exits when the user quits at its Enter prompt.
+ * Returns the line to repeat inside Claude Code, if any.
  */
 async function showSignInNotice(probe, applies, ctx) {
     ctx.diagnostics.record("claude_auth_probe", { result: probe.result, ms: probe.ms });
@@ -252,8 +252,8 @@ async function showSignInNotice(probe, applies, ctx) {
     probe = sessionProbe(probe, ctx.override);
     const status = probe.status;
     if (status && status.auth !== "unknown") {
-        ctx.diagnostics.setContext({ claude_auth: status.auth,
-            claude_plan: status.plan === "unknown" ? ctx.claudeSignIn.plan : status.plan });
+        const plan = status.plan !== "unknown" ? status.plan : ctx.claudeSignIn.plan;
+        ctx.diagnostics.setContext({ claude_auth: status.auth, claude_plan: plan });
         ctx.tracker.started(status.auth);
     }
     if (!applies)
@@ -264,9 +264,6 @@ async function showSignInNotice(probe, applies, ctx) {
     });
     if (!notice)
         return undefined;
-    // SessionPlanHelp renders billing notices once through Claude Code's own hooks.
-    if (ctx.interactive && notice.kind !== "not_signed_in")
-        return;
     const auth = status && status.auth !== "unknown"
         ? status.auth : ctx.claudeSignIn.seen ?? ctx.claudeSignIn.auth;
     const go = await presentSignInNotice(notice, {
@@ -279,11 +276,17 @@ async function showSignInNotice(probe, applies, ctx) {
         await ctx.diagnostics.flush();
         process.exit(0);
     }
+    return notice.sessionLine;
 }
-/** The SessionStart extra lines, each once. */
-function sessionStartLines(autoUpdate, statusline, planLine) {
+/** The SessionStart extra line: the update notice and the sign-in line, each once. */
+function sessionStartLines(autoUpdate, signIn, statusline = {}) {
     return () => {
-        const lines = [autoUpdate?.notices.sessionStartLine(), planLine()];
+        const lines = [autoUpdate?.notices.sessionStartLine()];
+        if (signIn.text) {
+            const color = terminalSupportsColor();
+            lines.push(color ? `\x1b[33m${signIn.text}\x1b[39m` : signIn.text);
+            signIn.text = undefined;
+        }
         if (statusline.text) {
             lines.push(statusline.text);
             statusline.text = undefined;
@@ -445,8 +448,6 @@ async function main() {
     // the key is checked; awaited (bounded) just before the sign-in message.
     // Not for --version/--help-style runs, which start no session and show no message.
     // Not asked either when the session's options (--settings, --bare) change its sign-in.
-    const usePlanHooks = interactiveUi && !mayBePrintInvocation(claudeArgs);
-    const initialFingerprint = usePlanHooks ? fileLoginFingerprint({ readFile }) : undefined;
     const authProbe = isInfoOnlyRun(claudeArgs) ? null
         : probeAnswersForSession(claudeArgs) ? probeClaudeAuthStatus(claude.command)
             : Promise.resolve(skippedProbe());
@@ -550,11 +551,24 @@ async function main() {
     const reqlog = new RequestLogger();
     // The proxy and MemTree client log through this tee: unchanged lines in the
     // request log, plus a few allowlisted numbers for diagnostics.
-    // Print runs retain their stderr exit notice. Interactive ones get hook and exit notices.
-    let planHelp;
-    let planStatus;
+    // The exit fallback is independent of delivery inside Claude Code.
     let creditTooLow = false;
-    let probe = null;
+    let creditStatus;
+    let creditDelivery = "idle";
+    function creditLine(event) {
+        if (creditDelivery === "idle" || creditDelivery === "shown")
+            return undefined;
+        // Some versions ignore StopFailure output. Prefer the status line, or
+        // send the hook message and allow one retry on the next prompt.
+        if (event === "StopFailure") {
+            if (creditStatus || creditDelivery === "retry")
+                return undefined;
+            creditDelivery = "retry";
+            return creditNoticeText(false);
+        }
+        creditDelivery = "shown";
+        return creditStatus?.clear() ? undefined : creditNoticeText(false);
+    }
     // Anthropic's 429/529 (rate-limit.ts): said on the next prompt and at exit, or
     // right away on stderr in a print run. Claude Code's own retries are untouched.
     const rateLimits = new RateLimitNotices();
@@ -563,6 +577,8 @@ async function main() {
     // A refusal is also remembered for the next launch's startup line, until
     // Anthropic answers a request (claude-plan-warning.ts CREDIT_REFUSED_FILE).
     const creditMemory = new CreditRefusalMemory(getConfigDir());
+    // The API-billing message again inside Claude Code, at its first SessionStart.
+    const signInSessionLine = {};
     // ccc's status line (the MemTree link) on by default: installed or wrapped once, before
     // Claude Code reads its settings; what changed is said at the first SessionStart.
     const statuslineSessionLine = {
@@ -571,12 +587,11 @@ async function main() {
     };
     // A sign-in completed after ccc's warning, between launches or mid-session.
     const signInTracker = new SignInTracker(getConfigDir(), (event) => diagnostics.record("sign_in_completed", { ...event }));
-    const observedLog = new DiagnosticsRequestSink(reqlog, diagnostics, (auth, code) => {
-        if (planHelp)
-            return planHelp.refusal(code, auth);
-        if (code !== CREDIT_BALANCE_TOO_LOW || PAID_PLANS.includes(claudeSignIn.plan) ||
-            !creditAdviceApplies(auth, probe?.status?.plan ?? "unknown"))
-            return;
+    const observedLog = new DiagnosticsRequestSink(reqlog, diagnostics, () => {
+        if (interactiveUi && creditDelivery === "idle") {
+            creditDelivery = "pending";
+            creditStatus?.show(CREDIT_NOTICE_ROWS.join("\n"));
+        }
         creditTooLow = true;
         creditMemory.refused();
     }, (auth) => {
@@ -586,15 +601,16 @@ async function main() {
         claudeSignIn.seen = auth;
         signInTracker.requestAuth(auth);
     }, () => {
-        creditTooLow = false;
+        if (creditDelivery === "pending" || creditDelivery === "retry") {
+            creditDelivery = creditStatus?.clear() || creditDelivery === "retry" ? "shown" : "idle";
+        }
         creditMemory.answered();
-        planHelp?.answered();
     }, (info, startedAt) => {
         if (!info)
             rateLimits.answered(startedAt);
         else if (rateLimits.observe(info) && !interactiveUi)
             console.error(rateLimitNoticeText(info));
-    }, () => signInTracker.sinceWarningMs(), (record) => planHelp?.currentRequest(record) ?? true);
+    }, () => signInTracker.sinceWarningMs());
     // The `memtree` MCP server (memtree-mcp-config.ts): registered by ccc for
     // every session, interactive or print/non-TTY, unless CCC_MEMTREE_MCP=0,
     // the caller's own --mcp-config names a `memtree` server, or its
@@ -651,8 +667,6 @@ async function main() {
         memtree,
         debug: isDebugMode,
         reqlog: observedLog,
-        observeLogin: usePlanHooks
-            ? (record, id) => planHelp?.requestAuth(record.claudeAuth, id, record) : undefined,
         diagnostics,
         nativeOneMillionContext,
         // Kill switch for tool-turn COMPACTION only: CCC_TOOL_ROUTE_RECOVERY=0
@@ -705,12 +719,10 @@ async function main() {
         projectMeta,
         // "✔ ccc X installed · restart ccc to use it" (or the hint after a failed
         // install) on a later SessionStart of this session, once.
-        sessionStartNotice: sessionStartLines(autoUpdate, statuslineSessionLine, () => planHelp?.line()),
-        // When a custom session has no status renderer, retain the next-prompt
-        // fallback too. Some Claude versions ignore StopFailure output.
-        stopNotice: async (event) => planHelp?.stopLine(event === "Stop" || !!planStatus),
+        sessionStartNotice: sessionStartLines(autoUpdate, signInSessionLine, statuslineSessionLine),
+        stopNotice: interactiveUi ? creditLine : undefined,
         promptSubmitNotice: interactiveUi
-            ? () => joinPromptLines(planHelp?.line(), rateLimits.promptLine(), proxyModeChild ? httpsProxy?.promptLine() : undefined)
+            ? () => joinPromptLines(creditLine("UserPromptSubmit"), rateLimits.promptLine(), proxyModeChild ? httpsProxy?.promptLine() : undefined)
             : undefined,
         // `/memtree-view` opens its link only where a browser would appear in
         // front of the user: interactive (also not `-pc`-style print), not SSH
@@ -726,30 +738,15 @@ async function main() {
     });
     // One unobtrusive (dim) line so users can find the log during an incident.
     console.log(`\x1b[2mRequest log: ${reqlog.path}\x1b[0m\n`);
-    // Only signed-out onboarding waits for Enter. Session hooks own billing notices
-    // in the TUI. Print invocations get the same guidance on stderr.
-    // After install skip the Enter prompt only. SessionPlanHelp still checks the login.
-    probe = await authProbe;
+    // Not signed in, API billing or an earlier credit refusal: said before the
+    // first prompt (stderr), and when not signed in, held until Enter so it is read.
+    // Not right after ccc installed Claude Code: it has just said Claude Code asks to sign in.
+    const probe = await authProbe;
     if (probe)
-        await showSignInNotice(probe, signInNoticeApplies(found), {
+        signInSessionLine.text = await showSignInNotice(probe, signInNoticeApplies(found), {
             claudeSignIn, creditRefused: creditMemory.refusedAtStart, override: keyOverride,
-            interactive: usePlanHooks, diagnostics, tracker: signInTracker,
+            interactive: interactiveUi, diagnostics, tracker: signInTracker,
         });
-    if (usePlanHooks && probe) {
-        planHelp = new SessionPlanHelp(claudeSignIn, sessionProbe(probe, keyOverride), async () => sessionProbe(await probeClaudeAuthStatus(claude.command), apiKeyOverride({ interactive: true })), ({ auth, plan }) => {
-            diagnostics.setContext({ claude_auth: auth, claude_plan: plan });
-        }, {
-            initialFingerprint, creditRefused: creditMemory.refusedAtStart,
-            onCreditRefused: () => creditMemory.refused(),
-            statusAdvice: line => planStatus?.show(line),
-            onWarning: (auth, kind) => {
-                if (kind === "key_override")
-                    return;
-                signInTracker.warned();
-                diagnostics.record("no_plan_warning", { auth, kind });
-            },
-        });
-    }
     reportStrandedResumeRepair(claudeArgs, nativeOneMillionContext, claude.command);
     // The first request after a resume must count the whole session's thinking.
     const resumedSession = resumeSessionId(claudeArgs);
@@ -765,9 +762,7 @@ async function main() {
             ? "enabled through trusted localhost relay"
             : "disabled by CLAUDE_CODE_DISABLE_1M_CONTEXT"}`);
     }
-    // Interactive notices are provided by a minimal, ephemeral plugin. Prepending
-    // --plugin-dir composes with user hooks/settings; adding another --settings
-    // would not, because Claude keeps only its final --settings occurrence.
+    // The session plugin and optional credit status line are ephemeral.
     // Print/non-TTY calls are programmatic interfaces: omit all UI hooks so their
     // stdout stays Claude Code's own; they get only the subagent hooks, which
     // print nothing (the plugin is listed in a stream-json `init` event).
@@ -788,17 +783,14 @@ async function main() {
             });
             // Global option must precede a user-supplied `--`, positional prompt, or
             // subcommand; --plugin-dir itself is repeatable, so existing dirs remain.
-            if (planHelp && probeAnswersForSession(claudeArgs)) {
-                planStatus = planStatusLine(noticePlugin.dir, statuslinePaths().settings);
-                if (planStatus)
-                    childArgs.unshift("--settings", planStatus.file);
+            if (probe && !mayBePrintInvocation(claudeArgs) && probeAnswersForSession(claudeArgs)) {
+                creditStatus = creditStatusLine(noticePlugin.dir, statuslinePaths().settings);
+                if (creditStatus)
+                    childArgs.unshift("--settings", creditStatus.file);
             }
             childArgs = withSessionNoticePluginArgs(childArgs, noticePlugin.dir);
         }
         catch (err) {
-            const line = planHelp?.line();
-            if (line)
-                console.error(line);
             // Notices are optional UI. A full/unwritable temp directory must never
             // prevent the underlying Claude session from launching.
             if (isDebugMode) {
@@ -842,7 +834,6 @@ async function main() {
     // native login and sends its own OAuth bearer to the local base URL.
     const claudeStartedAt = Date.now();
     proxyModeChild = httpsProxyChild(httpsProxy, proxy.port, isDebugMode);
-    const stopWatching = planHelp?.watch();
     const child = spawnClaude(claude.command, childArgs, {
         env: withClaudeOnPath(claudeChildEnv(process.env, `http://127.0.0.1:${proxy.port}`, proxyModeChild), claude),
         stdio: "inherit",
@@ -874,7 +865,6 @@ async function main() {
         if (shuttingDown)
             return;
         shuttingDown = true;
-        stopWatching?.();
         // Windows installs only now, first: the runner waits for this process to exit,
         // so a second Ctrl+C or a crash during the drains below cannot skip it.
         autoUpdate?.installOnExit((result) => diagnostics.record("auto_update", { result }));
@@ -970,13 +960,11 @@ async function main() {
             color: terminalSupportsColor(),
         });
         // Print/non-TTY stdout is Claude's alone: the notice goes to stderr there.
-        // A new key the user may have declined at Claude Code's question isn't named.
-        const source = keyOverride?.asks ? undefined : keyOverride?.source;
         if (creditTooLow && !interactiveUi)
-            console.error(creditNoticeText(false, source));
-        const exitAdvice = planHelp ? planHelp.exitLine(terminalSupportsColor())
-            : creditTooLow && interactiveUi ? creditNoticeText(terminalSupportsColor(), source) : undefined;
-        const credit = exitAdvice ? `${exitAdvice}\n` : "";
+            console.error(creditNoticeText(false));
+        const credit = creditTooLow && interactiveUi
+            ? `${creditNoticeText(terminalSupportsColor())}\n`
+            : "";
         const limit = interactiveUi ? rateLimits.exitLine() : undefined;
         const exitText = `${limit ? `${limit}\n` : ""}${credit}${hint ?? ""}`;
         // Writes to a Windows console or a pipe are asynchronous: let it land before exit.

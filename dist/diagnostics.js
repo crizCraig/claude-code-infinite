@@ -193,18 +193,17 @@ export class Diagnostics {
 export class DiagnosticsRequestSink {
     inner;
     diagnostics;
-    onPlanRefusal;
+    onCreditBalanceTooLow;
     onClaudeAuth;
     onUpstreamOk;
     onMainTurnAnswer;
     sinceWarningMs;
-    currentLogin;
     firstRequest = false;
     firstTurn = false;
     firstAnswer = false;
     constructor(inner, diagnostics, 
-    /** A plan or credit refusal, with the request's sign-in type. */
-    onPlanRefusal, 
+    /** Anthropic refused for no credit (claude-auth.ts), with the request's sign-in type. */
+    onCreditBalanceTooLow, 
     /** The sign-in type a request showed: subscription or api_key (claude-plan-warning.ts). */
     onClaudeAuth, 
     /** Anthropic answered a turn's request (2xx): a remembered credit refusal is stale. */
@@ -215,15 +214,14 @@ export class DiagnosticsRequestSink {
      */
     onMainTurnAnswer, 
     /** Milliseconds since this launch's sign-in warning (sign-in-notice.ts), if one was shown. */
-    sinceWarningMs, currentLogin) {
+    sinceWarningMs) {
         this.inner = inner;
         this.diagnostics = diagnostics;
-        this.onPlanRefusal = onPlanRefusal;
+        this.onCreditBalanceTooLow = onCreditBalanceTooLow;
         this.onClaudeAuth = onClaudeAuth;
         this.onUpstreamOk = onUpstreamOk;
         this.onMainTurnAnswer = onMainTurnAnswer;
         this.sinceWarningMs = sinceWarningMs;
-        this.currentLogin = currentLogin;
     }
     log(record) {
         this.inner?.log(record);
@@ -247,9 +245,7 @@ export class DiagnosticsRequestSink {
         if (ccVersion)
             this.diagnostics.setContext({ cc_version: ccVersion });
         // The request's own auth header beats the startup guess from config.
-        // A late reply still counts for diagnostics, but may belong to the pre-/login account.
-        const current = this.currentLogin?.(rec) ?? true;
-        if (current && rec.claudeAuth && rec.claudeAuth !== "unknown") {
+        if (rec.claudeAuth && rec.claudeAuth !== "unknown") {
             this.diagnostics.setContext({ claude_auth: rec.claudeAuth });
             this.onClaudeAuth?.(rec.claudeAuth);
         }
@@ -276,12 +272,12 @@ export class DiagnosticsRequestSink {
             this.firstAnswer = true;
             this.diagnostics.record("first_answer", fields);
         }
-        this.observeMessageErrors(rec, fields, current);
+        this.observeMessageErrors(rec, fields);
     }
-    observeMessageErrors(rec, fields, current) {
+    observeMessageErrors(rec, fields) {
         const status = rec.upstreamStatus;
-        // Other lanes and responses from before /login cannot change the main login's advice.
-        const mainLogin = current && !rec.notConversation && rec.turnType !== "side-request" &&
+        // Only the main conversation can raise or clear its credit notice.
+        const mainConversation = !rec.notConversation && rec.turnType !== "side-request" &&
             (rec.routeLane === undefined || rec.routeLane === "main");
         if (typeof status === "number" && status >= 400) {
             this.diagnostics.recordLimited(`upstream:${status}`, "upstream_error", fields);
@@ -291,18 +287,17 @@ export class DiagnosticsRequestSink {
             this.diagnostics.recordLimited(`rate_limit:${kind}`, "rate_limit", { kind, status: limitStatus });
         }
         const answered = typeof status === "number" && status >= 200 && status < 300;
-        if (mainLogin && answered)
+        if (mainConversation && answered)
             this.onUpstreamOk?.();
         if ((rec.rateLimit || answered) && mainTurn(rec)) {
             this.onMainTurnAnswer?.(rec.rateLimit ?? null, Date.now() - (rec.totalMs ?? 0));
         }
-        if (mainLogin && rec.upstreamError) {
-            this.onPlanRefusal?.(rec.claudeAuth, rec.upstreamError);
-        }
         if (rec.upstreamError === CREDIT_BALANCE_TOO_LOW) {
             this.diagnostics.recordLimited("credit", "error", { code: CREDIT_BALANCE_TOO_LOW });
+            if (mainConversation)
+                this.onCreditBalanceTooLow?.(rec.claudeAuth);
             // An API key's refusal; a subscription token's header (extra usage spent) stays one.
-            if (mainLogin && (rec.claudeAuth === undefined || rec.claudeAuth === "unknown")) {
+            if (rec.claudeAuth === undefined || rec.claudeAuth === "unknown") {
                 this.onClaudeAuth?.("api_key");
             }
         }

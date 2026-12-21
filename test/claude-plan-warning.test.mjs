@@ -1,4 +1,6 @@
-// Confirmed sign-ins and the first credit refusal.
+// The "no Claude plan" line (claude-plan-warning.ts): shown before the first
+// prompt when Claude Code is on an API key or not signed in, never for a
+// subscription. Credit refusals are independent of the plan.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -14,17 +16,49 @@ import { claudeAuthFromConfig, creditNoticeText } from "../dist/claude-auth.js";
 import { Diagnostics, DiagnosticsRequestSink } from "../dist/diagnostics.js";
 import { sanitizeEvent } from "../dist/diagnostics-schema.js";
 
-test("credit_balance_too_low offers both ways to pay", () => {
-  assert.match(creditNoticeText(false), /Add API credit.*Pro or Max.*\/login/);
+test("credit_balance_too_low gives the same login and billing options to everyone", () => {
+  assert.equal(creditNoticeText(false), "Your Anthropic account has no credit for this request. " +
+    "If you have Claude Pro or Max, sign in with /login. " +
+    "Otherwise, add API credit: https://platform.claude.com/settings/billing");
 });
 
-test("only a confirmed free plan or API billing warrants a sign-in notice", () => {
-  assert.equal(needsPlanWarning({ auth: "subscription", plan: "free" }), true);
-  for (const plan of ["pro", "max", "max_5x", "max_20x", "team", "enterprise", "unknown"]) {
-    assert.equal(needsPlanWarning({ auth: "subscription", plan, seen: "api_key" }), false, plan);
-    assert.equal(needsPlanWarning({ auth: "unknown", plan, seen: "api_key" }), false, plan);
-    assert.equal(needsPlanWarning({ auth: "api_key", plan }), plan === "unknown", plan);
+test("warns on an API key or no sign-in, unless a paid plan is recorded", () => {
+  for (const auth of ["api_key", "unknown"]) {
+    for (const plan of ["unknown", "free"]) {
+      assert.equal(needsPlanWarning({ auth, plan }), true, `${auth}/${plan}`);
+    }
   }
+  // A free plan on record with a login on file may be stale (upgraded since): not warned.
+  assert.equal(needsPlanWarning({ auth: "subscription", plan: "free" }), false);
+  assert.equal(needsPlanWarning({ auth: "unknown", plan: "free", subscriptionLogin: true }), false);
+});
+
+test("never fires for a subscription", () => {
+  for (const plan of ["pro", "max", "max_5x", "max_20x", "team", "enterprise", "unknown"]) {
+    assert.equal(needsPlanWarning({ auth: "subscription", plan }), false, plan);
+    // A paid plan on record wins over a stray key in the environment or no sign-in seen yet.
+    if (plan !== "unknown") {
+      assert.equal(needsPlanWarning({ auth: "api_key", plan }), false, `api_key/${plan}`);
+      assert.equal(needsPlanWarning({ auth: "unknown", plan }), false, `unknown/${plan}`);
+    }
+  }
+  // What Claude Code last sent through ccc beats the config files' silence.
+  assert.equal(needsPlanWarning({ auth: "api_key", plan: "unknown", seen: "subscription" }), false);
+  assert.equal(needsPlanWarning({ auth: "unknown", plan: "free", seen: "subscription" }), false);
+  // A claude.ai login on file (oauthAccount, no Console key) with ANTHROPIC_API_KEY exported:
+  // Claude Code asks whether to use the key, so the login may well be what it uses.
+  assert.equal(needsPlanWarning({ auth: "api_key", plan: "unknown", subscriptionLogin: true }),
+    false);
+});
+
+test("a stale API-key sighting never outweighs a subscription on file", () => {
+  // Refused for credit, then `claude` → `/login` to Max outside ccc: the next ccc launch.
+  assert.equal(needsPlanWarning({ auth: "subscription", plan: "max", seen: "api_key" }), false);
+  assert.equal(needsPlanWarning({ auth: "api_key", plan: "pro", seen: "api_key" }), false);
+  assert.equal(needsPlanWarning({ auth: "subscription", plan: "unknown", seen: "api_key" }), false);
+  // Nothing on file but the key: still warned.
+  assert.equal(needsPlanWarning({ auth: "unknown", plan: "unknown", seen: "api_key" }), true);
+  assert.equal(needsPlanWarning({ auth: "api_key", plan: "free", seen: "api_key" }), true);
 });
 
 test("cloud providers are not Claude plans and are not warned", () => {
@@ -119,15 +153,6 @@ test("diagnostics: the warning is recorded by sign-in type only", () => {
     { name: "no_plan_warning", t: 5 });
 });
 
-test("the exit credit advice is for every sign-in type without a paid tier", async () => {
-  const { creditAdviceApplies } = await import("../dist/claude-plan-warning.js");
-  // An OAuth token is also how Claude Code signs in to an Anthropic Console
-  // account (API usage billing), whose refusal is the commonest first-run failure.
-  for (const auth of ["api_key", undefined, "subscription", "unknown"]) {
-    assert.equal(creditAdviceApplies(auth, "unknown"), true, String(auth));
-  }
-});
-
 // A credit refusal is remembered (as a bare marker) so the next launch says why
 // before the first prompt, instead of after every prompt has failed again: on
 // 2026-10-21, 3 of 4 new users retried several sessions on a sign-in Anthropic
@@ -188,6 +213,7 @@ test("a side request's 2xx does not count as the sign-in working again", () => {
   const sink = new DiagnosticsRequestSink(undefined, diagnostics, undefined, undefined,
     () => ok.push(true));
   sink.log({ kind: "messages", turnType: "side-request", upstreamStatus: 200 });
+  sink.log({ kind: "messages", turnType: "tool", routeLane: "agent", upstreamStatus: 200 });
   assert.equal(ok.length, 0);
   sink.log({ kind: "messages", turnType: "tool", upstreamStatus: 200 });
   assert.equal(ok.length, 1);
@@ -207,31 +233,4 @@ test("two sessions sharing the marker: each refusal writes it, each success remo
   a.refused(); // A is refused again after B removed the marker
   assert.equal(creditRefusedOnFile(dir), true);
   assert.equal(new CreditRefusalMemory(dir).refusedAtStart, true);
-});
-
-test("late replies after /login cannot change the detected auth or the current credit advice", () => {
-  const calls = [];
-  const report = () => calls.push("stale");
-  const diagnostics = { record() {}, recordLimited() {}, setContext() {} };
-  const sink = new DiagnosticsRequestSink(undefined, diagnostics, report, report, report,
-    undefined, undefined, () => false);
-  const request = { kind: "messages", turnType: "first-user", claudeAuth: "api_key" };
-  sink.log({ ...request, upstreamStatus: 200 });
-  sink.log({ ...request, upstreamStatus: 400, upstreamError: "credit_balance_too_low" });
-  assert.deepEqual(calls, []);
-});
-
-test("only the same login's main lane can clear a main credit refusal", () => {
-  const diagnostics = { record() {}, recordLimited() {}, setContext() {} };
-  let refused = false;
-  const sink = new DiagnosticsRequestSink(undefined, diagnostics, () => { refused = true; },
-    undefined, () => { refused = false; }, undefined, undefined, rec => !rec.stale);
-  const main = { kind: "messages", turnType: "first-user", routeLane: "main", claudeAuth: "subscription" };
-  sink.log({ ...main, upstreamStatus: 400, upstreamError: "credit_balance_too_low" });
-  for (const other of [{ routeLane: "agent" }, { routeLane: "away" }, { notConversation: "side-request" }, { stale: true }]) {
-    sink.log({ ...main, ...other, upstreamStatus: 200 });
-    assert.equal(refused, true);
-  }
-  sink.log({ ...main, upstreamStatus: 200 });
-  assert.equal(refused, false);
 });

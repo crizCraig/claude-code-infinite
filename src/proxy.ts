@@ -186,7 +186,7 @@ import { conservativeBodyTokens } from "./token-estimate.js";
 import { bodyImages } from "./image-tokens.js";
 import { bodyShape, prefixDigest } from "./body-shape.js";
 import type { DiagnosticsRecorder } from "./diagnostics.js";
-import { claudeAuthFromHeaders, loginFingerprint, upstreamErrorCode } from "./claude-auth.js";
+import { claudeAuthFromHeaders, upstreamErrorCode } from "./claude-auth.js";
 import { rateLimitFromResponse } from "./rate-limit.js";
 import type { UrlOpener } from "./open-url.js";
 import {
@@ -354,8 +354,6 @@ export interface ProxyOptions {
    * MemTree calls, and successful notice claims; omitted means no logging.
    */
   reqlog?: RequestLogSink;
-  /** In-memory comparison only. Never add a credential fingerprint to a log record. */
-  observeLogin?: (record: MessagesRecord, fingerprint: string) => void;
   /**
    * Where the MemTree page link is shown (default "turn"):
    * - "turn": `• MemTree · <url>` once at the end of a user turn (Stop), and
@@ -436,7 +434,7 @@ export interface ProxyOptions {
    */
   promptSubmitNotice?: () => string | undefined;
   /** Main turn refusal advice, after Stop or StopFailure. */
-  stopNotice?: (event: "Stop" | "StopFailure") => Promise<string | undefined>;
+  stopNotice?: (event: "Stop" | "StopFailure") => string | undefined;
   /**
    * Opens `/memtree-view`'s link in the user's browser (open-url.ts). The CLI
    * passes it only for interactive local sessions (not `-p`, SSH or CI);
@@ -589,7 +587,7 @@ interface ProxyState {
   /** ProxyOptions.promptSubmitNotice. */
   promptSubmitNotice?: () => string | undefined;
   /** Main turn refusal advice, after Stop or StopFailure. */
-  stopNotice?: (event: "Stop" | "StopFailure") => Promise<string | undefined>;
+  stopNotice?: (event: "Stop" | "StopFailure") => string | undefined;
   /** ProxyOptions.openUrl. */
   openUrl?: UrlOpener;
   /** ProxyOptions.projectTrees. */
@@ -2189,7 +2187,7 @@ async function handleNoticeHook(
     // delivery callback could enqueue a notice after Stop returned.
     state.mainPromptGeneration++;
     // Subagent lifetimes are independent; only their own stop events retire them.
-    const advice = await state.stopNotice?.(parsed.hook_event_name);
+    const advice = state.stopNotice?.(parsed.hook_event_name);
     if (advice) {
       const existing = output && "systemMessage" in output ? output.systemMessage : undefined;
       output = { systemMessage: existing ? existing + "\n" + advice : advice };
@@ -2425,10 +2423,6 @@ async function handleMessages(
   // The away summary keeps its own lane and handling.
   const notConversation = isAwaySummary ? undefined : notSessionConversation(body, clientInfo);
   if (notConversation) rec.notConversation = notConversation;
-  if (isMainRequest && !notConversation && opts.observeLogin) {
-    const credential = req.headers["x-api-key"] ?? req.headers.authorization;
-    if (credential) opts.observeLogin(rec, loginFingerprint(String(credential)));
-  }
   const requestSizeKey = laneSizeKey(req, requestRouteKey, body.model);
   const hold = indexHolds.get(rec);
   if (hold) {

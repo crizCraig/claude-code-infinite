@@ -2,9 +2,14 @@
  * What ccc says about Claude Code's sign-in before Claude Code starts, and the
  * diagnostics that show whether it helped.
  *
- * Only a successful probe can establish billing. Config files can explain
- * an override, but cannot establish that the current login needs a plan.
- * Interactive billing notices are rendered by Claude Code's hooks.
+ * Claude Code's own answer (claude-auth-status.ts) decides when it is
+ * available; otherwise the config-file guess does, as before
+ * (claude-plan-warning.ts). Not signed in at all is the case that stalls new
+ * users (they open Claude Code, never finish its sign-in and never send a
+ * message), so in a terminal that message waits for Enter: Claude Code's
+ * screen would cover a printed line within a second. API billing (a Console
+ * sign-in or an API key) is said without blocking, again inside Claude Code
+ * at its first SessionStart.
  *
  * The sign-in type is kept between launches (SIGN_IN_STATE_FILE, a type name
  * and a time, nothing else) so a later launch can tell that the user signed
@@ -15,7 +20,7 @@ import type { ApiKeyOverride, ApiKeySource, ClaudeAuthType } from "./claude-auth
 import { type PlanWarningInput } from "./claude-plan-warning.js";
 export declare const PLAN_URL = "https://claude.ai/upgrade";
 export declare const MEMTREE_CREDIT_LINE = "Your MemTree credit covers MemTree, not Claude itself.";
-export declare const NOT_SIGNED_IN_LINES: readonly ["Claude Code isn't signed in. Use Claude Pro or Max, or an API key with credit.", string, "  - Don't have one? Get Pro at https://claude.ai/upgrade, then run /login.", "Your MemTree credit covers MemTree, not Claude itself."];
+export declare const NOT_SIGNED_IN_LINES: readonly ["Claude Code isn't signed in to a Claude plan yet. ccc needs Claude Pro or Max.", string, "  - Don't have one? Get Pro at https://claude.ai/upgrade, then run /login.", "Your MemTree credit covers MemTree, not Claude itself."];
 export declare const PRESS_ENTER_TEXT = "Press Enter to continue to Claude Code.";
 /** Which message was shown (diagnostics no_plan_warning.kind). */
 export declare const SIGN_IN_WARNING_KINDS: readonly ["not_signed_in", "api_billing", "unknown", "credit_reminder", "key_override"];
@@ -36,6 +41,8 @@ export interface SignInNotice {
     lines: string[];
     /** Wait for Enter before Claude Code takes the terminal. */
     pause: boolean;
+    /** Repeated inside Claude Code at its first SessionStart. */
+    sessionLine?: string;
 }
 /**
  * Whether the sign-in message applies this launch: not right after ccc installed Claude
@@ -47,7 +54,8 @@ export declare function signInNoticeApplies(foundBeforeInstall: object | null | 
  * The probe as this session will see it. `claude auth status` runs non-interactively,
  * so it counts an ANTHROPIC_API_KEY the user rejected at Claude Code's prompt; the
  * interactive session skips that key (apiKeyOverride gives no ANTHROPIC_API_KEY
- * override), so the probe's "api_key" says nothing about it: treated as unknown (release 1.0.32 review r1).
+ * override), so the probe's "api_key" says nothing about it: treated as unknown and left
+ * to the config files (release 1.0.32 review r1).
  */
 export declare function sessionProbe(probe: AuthProbe, override: ApiKeyOverride | undefined): AuthProbe;
 /**
@@ -124,5 +132,6 @@ export declare class SignInTracker {
 }
 /** The API-billing message, naming the env variable or setting when one is known. */
 export declare function apiBillingText(source: ApiKeySource | undefined, asks: boolean): string;
+/** A claude.ai account on the free plan: Claude Code bills it like an API account. */
 export declare const FREE_PLAN_TEXT: string;
 //# sourceMappingURL=sign-in-notice.d.ts.map

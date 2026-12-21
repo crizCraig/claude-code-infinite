@@ -103,7 +103,12 @@ test("credit balance too low: recognised in Anthropic's error body, nothing else
   assert.equal(upstreamErrorCode(Buffer.from(body)), CREDIT_BALANCE_TOO_LOW);
   assert.equal(upstreamErrorCode('{"error":{"message":"prompt is too long"}}'), undefined);
   assert.equal(upstreamErrorCode("<html>"), undefined);
-  assert.match(creditNoticeText(false), /no credit for this request.*Add API credit.*Pro or Max.*\/login/);
+  for (const field of ["code", "type"]) {
+    assert.equal(upstreamErrorCode(JSON.stringify({ error: { [field]: CREDIT_BALANCE_TOO_LOW } })),
+      CREDIT_BALANCE_TOO_LOW);
+  }
+  assert.equal(upstreamErrorCode('{"error":{"code":"no_plan"}}'), undefined);
+  assert.equal(upstreamErrorCode('{"error":{"message":"invalid prompt: credit balance is too low"}}'), undefined);
   assert.doesNotMatch(creditNoticeText(false), /\n/);
 });
 
@@ -143,19 +148,4 @@ test("the tee: auth type and window from requests, the credit error as a code, c
   assert.deepEqual(errors[0], { code: "credit_balance_too_low", name: "error", t: 1_760_640_000_000 });
   assert.equal(credit, 2, "ccc prints its line once itself; the tee reports each");
   assert.doesNotMatch(JSON.stringify(sent), /sk-ant|ada@example/);
-});
-
-test("only Claude's own subscriptionType provides paid evidence in the credentials file", () => {
-  const readFile = files({ [`${HOME}/.claude/.credentials.json`]: JSON.stringify({
-    mcpOAuth: { server: { subscriptionType: "free" } }, claudeAiOauth: { subscriptionType: "pro" },
-  }) });
-  assert.equal(claudePlanFromConfig({ env: {}, homedir: HOME, readFile }), "pro");
-});
-
-test("a paid credential remains evidence while the global file still says free", () => {
-  const readFile = files({
-    [`${HOME}/.claude.json`]: '{"oauthAccount":{"organizationType":"claude_free"}}',
-    [`${HOME}/.claude/.credentials.json`]: '{"claudeAiOauth":{"subscriptionType":"max"}}',
-  });
-  assert.equal(claudePlanFromConfig({ env: {}, homedir: HOME, readFile }), "max");
 });

@@ -5,8 +5,7 @@
  * Linux and Windows), which env key or setting wins, and that nobody is signed
  * in at all, which the files cannot tell apart from "can't tell".
  *
- * For ambiguous OAuth, --text can also identify a Console profile.
- * JSON fields read: loggedIn, authMethod, apiProvider and
+ * Only four fields are read: loggedIn, authMethod, apiProvider and
  * subscriptionType (plus apiKeySource's name). The email, organization and
  * every other field are never parsed out or kept.
  */
@@ -71,48 +70,23 @@ export function skippedProbe(): AuthProbe {
 }
 
 /** Run `claude auth status --json`; never throws or rejects, and is bounded by timeoutMs. */
-export async function probeClaudeAuthStatus(
+export function probeClaudeAuthStatus(
   command: string, opts: ProbeOptions = {}
 ): Promise<AuthProbe> {
   const now = opts.now ?? Date.now;
   const started = now();
-  const budget = opts.timeoutMs ?? AUTH_PROBE_TIMEOUT_MS;
-  const elapsed = () => Math.max(0, now() - started);
-  const { out, code, failure } = await runStatus(command, opts, "--json", budget);
-  if (failure) return { result: failure, ms: elapsed() };
-  const env = opts.env ?? process.env;
-  const status = parseAuthStatus(out, env);
-  if (!status) return { result: probeFailure(out), ms: elapsed() };
-  // Signed out has a documented exit of 1. Never trust a failed sign-in probe.
-  if (code !== 0 && !(code === 1 && status.auth === "none")) {
-    return { result: "failed", ms: elapsed() };
-  }
-  // JSON calls both setup tokens and keyless Console profiles oauth_token.
-  // Match the method column only, never a profile name or other free text.
-  if (status.auth === "subscription" && jsonObject(out)?.authMethod === "oauth_token" &&
-      !nonEmpty(env.CLAUDE_CODE_OAUTH_TOKEN) && elapsed() < budget) {
-    const text = await runStatus(command, opts, "--text", budget - elapsed());
-    if (text.code === 0 && /^Profile:[^·\r\n]+·[ \t]*user_oauth[ \t]*(?:·|$)/m.test(text.out)) {
-      return { result: "ok", ms: elapsed(), status: { auth: "api_key", plan: "unknown", console: true } };
-    }
-  }
-  return { result: "ok", ms: elapsed(), status };
-}
-
-function runStatus(command: string, opts: ProbeOptions, format: "--json" | "--text", timeout: number):
-  Promise<{ out: string; code?: number | null; failure?: "timeout" | "failed" }> {
   return new Promise((resolve) => {
     let out = "";
     let done = false;
-    const finish = (failure?: "timeout" | "failed", code?: number | null): void => {
+    const finish = (result: AuthProbeResult, status?: ClaudeAuthStatus): void => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       process.removeListener("exit", onExit);
       stopSignals();
-      resolve({ out, code, failure });
+      resolve({ result, ms: Math.max(0, now() - started), ...(status ? { status } : {}) });
     };
-    const child = startProbe(command, opts, format);
+    const child = startProbe(command, opts);
     // Detached on POSIX, so the terminal's signals no longer reach it: ccc exiting early
     // (process.exit, or SIGINT/SIGTERM/SIGHUP outside a raw-mode prompt) takes it along.
     // Windows: not detached, so the console's events reach it anyway; no signal hooks.
@@ -122,14 +96,16 @@ function runStatus(command: string, opts: ProbeOptions, format: "--json" | "--te
     const timer = setTimeout(() => {
       finish("timeout");
       if (child) killTree(child);
-    }, timeout);
+    }, opts.timeoutMs ?? AUTH_PROBE_TIMEOUT_MS);
     if (!child) return finish("failed");
-    child.stdout?.setEncoding("utf8");
-    child.stdout?.on("data", (chunk: string) => {
-      if (out.length < MAX_OUTPUT) out += chunk;
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (out.length < MAX_OUTPUT) out += chunk.toString("utf8");
     });
     child.on("error", () => finish("failed"));
-    child.on("close", (code) => finish(undefined, code));
+    child.on("close", () => {
+      const status = parseAuthStatus(out, opts.env ?? process.env);
+      finish(status ? "ok" : probeFailure(out), status);
+    });
   });
 }
 
@@ -162,9 +138,9 @@ export function parseAuthStatus(
 // Helpers
 // ---------------------------------------------------------------------------
 
-function startProbe(command: string, opts: ProbeOptions, format: string): ReturnType<typeof spawnClaude> | undefined {
+function startProbe(command: string, opts: ProbeOptions): ReturnType<typeof spawnClaude> | undefined {
   try {
-    return spawnClaude(command, [...(opts.leadingArgs ?? []), "auth", "status", format], {
+    return spawnClaude(command, [...(opts.leadingArgs ?? []), "auth", "status", "--json"], {
       env: opts.env ?? process.env,
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
@@ -229,13 +205,7 @@ function authFromMethod(
   method: string, subscriptionType: unknown
 ): { auth: ClaudeAuthType; plan: ClaudePlan } {
   const type = typeof subscriptionType === "string" ? subscriptionType : undefined;
-  if (method === "claude.ai") {
-    if (type === "none" || type === "no_subscription") return { auth: "subscription", plan: "free" };
-    const plan = planFrom(type, undefined);
-    // A future tier containing "free" is not confirmation of a free login.
-    return { auth: "subscription", plan: plan === "free" && !/^(claude_)?free$/i.test(type ?? "")
-      ? "unknown" : plan };
-  }
+  if (method === "claude.ai") return { auth: "subscription", plan: planFrom(type, undefined) };
   // setup-token, a host-provided token, a token file or a profile login: a Claude login.
   if (method === "oauth_token") return { auth: "subscription", plan: "unknown" };
   if (method === "api_key" || method === "api_key_helper") {

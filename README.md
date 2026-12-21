@@ -719,17 +719,16 @@ retry.").
 
 ### "Credit balance too low"
 
-`ccc` runs Claude Code with your own Anthropic login. Use a Claude Pro or Max
-subscription or an Anthropic API key with credit (billed per token). MemTree credit is separate.
+When Anthropic refuses a request for lack of credit, `ccc` shows this message in
+Claude Code once per session and repeats it at exit. In print mode it goes to stderr.
 
-If Anthropic refuses a request for lack of credit, [add API credit](https://platform.claude.com/settings/billing)
-or run `/login` and choose "Claude account with subscription". Check for an approved
-`ANTHROPIC_API_KEY`, an `ANTHROPIC_AUTH_TOKEN`, or an `apiKeyHelper` setting. These can
-override your subscription. Unset the variable or remove the helper to use your plan.
+> Your Anthropic account has no credit for this request. If you have Claude Pro or Max, sign in with /login. Otherwise, add API credit: https://platform.claude.com/settings/billing
 
-`ccc` shows advice when the request fails and again at exit. Claude Code displays it in
-the session status line because some versions ignore failure hook messages. An explicit
-`--settings` or a project status line takes precedence. Print runs get advice on stderr.
+If Claude Code skips the end-of-turn notice, look for it on the next prompt.
+
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and an `apiKeyHelper` setting beat `/login`:
+with one of them set, Claude Code bills that key even when you're signed in with a plan.
+`ccc` prints a line before Claude Code starts when that happens; unset it to use your plan.
 
 ### "MemTree couldn't …" / a refused turn
 

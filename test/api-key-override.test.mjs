@@ -8,10 +8,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { apiKeyOverride, creditNoticeText, envApiKeySet } from "../dist/claude-auth.js";
-import {
-  apiKeyOverrideText,
-  creditAdviceApplies,
-} from "../dist/claude-plan-warning.js";
+import { apiKeyOverrideText } from "../dist/claude-plan-warning.js";
 import { sanitizeContext } from "../dist/diagnostics-schema.js";
 
 const HOME = "/home/ada";
@@ -91,26 +88,9 @@ test("interactive: ANTHROPIC_API_KEY is used once approved, asked when new, not 
     { source: "ANTHROPIC_AUTH_TOKEN", asks: false });
 });
 
-test("credit balance too low: the plan advice for every sign-in type", () => {
-  for (const auth of ["api_key", "subscription", "unknown", undefined]) {
-    assert.equal(creditAdviceApplies(auth, "unknown"), true, String(auth));
-    assert.equal(creditAdviceApplies(auth, "free"), true, String(auth));
-  }
-  // An OAuth token with a paid tier on record already has the plan the advice asks for.
-  for (const plan of ["pro", "max", "max_5x", "max_20x", "team", "enterprise"]) {
-    assert.equal(creditAdviceApplies("subscription", plan), false, plan);
-    assert.equal(creditAdviceApplies("api_key", plan), true, `api_key/${plan}`);
-  }
-});
-
-test("credit advice: Console sign-in, the plan login, and the env variable case", () => {
+test("the credit notice is independent of API key overrides", () => {
   const generic = creditNoticeText(false);
-  const lead = "Your Anthropic account has no credit for this request. Add API credit, " +
-    "or sign in with a Claude Pro or Max account (/login).";
-  assert.equal(generic, lead);
-  assert.equal(creditNoticeText(false, "ANTHROPIC_API_KEY"),
-    `${lead} ANTHROPIC_API_KEY is set, and it beats /login: unset it (or run \`ccc\` without it).`);
-  assert.match(creditNoticeText(false, "apiKeyHelper"), /settings set an apiKeyHelper.*remove/);
+  assert.doesNotMatch(generic, /ANTHROPIC_|apiKeyHelper/);
   assert.match(creditNoticeText(true), /^\x1b\[33m.*\x1b\[39m$/);
   assert.doesNotMatch(generic, /\n/);
 });

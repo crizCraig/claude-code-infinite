@@ -33,7 +33,7 @@ const input = (probe, extra = {}) => ({
 
 test("the agreed not-signed-in text", () => {
   assert.deepEqual([...NOT_SIGNED_IN_LINES], [
-    "Claude Code isn't signed in. Use Claude Pro or Max, or an API key with credit.",
+    "Claude Code isn't signed in to a Claude plan yet. ccc needs Claude Pro or Max.",
     "  - Have one? Choose \"Claude account with subscription\" when Claude Code asks, or run /login.",
     "  - Don't have one? Get Pro at https://claude.ai/upgrade, then run /login.",
     "Your MemTree credit covers MemTree, not Claude itself.",
@@ -61,22 +61,23 @@ test("a Claude plan: nothing to say", () => {
   }
 });
 
-test("API billing is nonblocking", () => {
+test("API billing is said without blocking, and repeated inside Claude Code", () => {
   const consoleLogin = signInNotice(input(ok("api_key", "unknown", { console: true })));
   assert.equal(consoleLogin.kind, "api_billing");
   assert.equal(consoleLogin.pause, false);
   assert.match(consoleLogin.lines[0], /Anthropic Console account.*per token.*MemTree credit.*\/login/);
+  assert.equal(consoleLogin.sessionLine, consoleLogin.lines[0]);
   const envKey = signInNotice(input(ok("api_key", "unknown", { keySource: "ANTHROPIC_API_KEY" })));
   assert.match(envKey.lines[0], /^ANTHROPIC_API_KEY is set, so Claude bills that API key.*unset it/);
-  // The key is new: Claude Code asks first and may end up using a subscription.
+  // The key is new: Claude Code asks first, and No is the way to a plan.
   const asks = signInNotice(input(ok("api_key", "unknown", { keySource: "ANTHROPIC_API_KEY" }),
     { override: { source: "ANTHROPIC_API_KEY", asks: true } }));
-  assert.equal(asks, undefined);
+  assert.match(asks.lines[0], /if Claude Code asks whether to use it, Yes bills.*answer No/);
   assert.match(apiBillingText("apiKeyHelper", false), /remove apiKeyHelper from settings\.json/);
   // A free Claude account bills like an API account.
   const free = signInNotice(input(ok("subscription", "free")));
   assert.equal(free.kind, "api_billing");
-  assert.match(free.lines[0], /Pro or Max.*API key with credit.*claude\.ai\/upgrade/);
+  assert.match(free.lines[0], /Claude account without Pro or Max.*claude\.ai\/upgrade/);
   assert.doesNotMatch(free.lines[0], /Console/);
 });
 
@@ -89,7 +90,9 @@ test("a key that beats a Claude login on file gets the override line, not API bi
 });
 
 test("an earlier credit refusal is repeated unless a paid plan shows now", () => {
-  assert.equal(signInNotice(input(ok("subscription"), { creditRefused: true })), undefined);
+  const reminded = signInNotice(input(ok("subscription", "unknown"), { creditRefused: true }));
+  assert.equal(reminded.kind, "credit_reminder");
+  assert.match(reminded.lines[0], /^Last time, Anthropic refused.*MemTree credit covers MemTree/);
   assert.equal(signInNotice(input(ok("subscription", "max"), { creditRefused: true })), undefined);
   // Signed out since: the sign-in message is the one that helps.
   assert.equal(signInNotice(input(ok("none"), { creditRefused: true })).kind, "not_signed_in");
@@ -98,14 +101,39 @@ test("an earlier credit refusal is repeated unless a paid plan shows now", () =>
   assert.match(named.lines[0], /ANTHROPIC_AUTH_TOKEN is set, and it beats \/login/);
 });
 
-test("failed, skipped, unknown and rejected-key probes give no advice even after a refusal", () => {
-  for (const probe of [failed, { result: "skipped", ms: 0 }, ok("unknown"),
-    sessionProbe(ok("api_key", "unknown", { keySource: "ANTHROPIC_API_KEY" }), undefined)]) {
-    for (const creditRefused of [true, false]) {
-      assert.equal(signInNotice(input(probe, { creditRefused,
-        fallback: { auth: "api_key", plan: "free" } })), undefined);
-    }
-  }
+test("Claude Code could not be asked: the config files decide, and nothing blocks", () => {
+  const unknown = signInNotice(input(failed));
+  assert.equal(unknown.kind, "unknown");
+  assert.equal(unknown.pause, false);
+  assert.deepEqual(unknown.lines, [...NOT_SIGNED_IN_LINES]);
+  assert.equal(signInNotice(input(failed, { fallback: { auth: "subscription", plan: "unknown" } })),
+    undefined);
+  assert.equal(signInNotice(input(failed, { fallback: { auth: "api_key", plan: "unknown" } })).kind,
+    "api_billing");
+  assert.equal(signInNotice(input(failed, { fallback: { auth: "unknown", plan: "unknown",
+    seen: "subscription" } })), undefined);
+  // An answer ccc doesn't know falls back the same way.
+  assert.equal(signInNotice(input(ok("unknown"))).kind, "unknown");
+});
+
+// Codex r2 P2: with --settings, --setting-sources or --bare the probe is skipped, and the
+// config files can't be read the way that session reads them either: say nothing but a
+// remembered credit refusal (which Anthropic itself gave).
+test("a skipped probe: no sign-in guess from the config files, credit advice kept", () => {
+  const skipped = { result: "skipped", ms: 0 };
+  assert.equal(signInNotice(input(skipped)), undefined);
+  assert.equal(signInNotice(input(skipped, { fallback: { auth: "api_key", plan: "unknown" } })),
+    undefined);
+  const override = { source: "ANTHROPIC_API_KEY", asks: false };
+  assert.equal(signInNotice(input(skipped, { override, fallback: { auth: "subscription",
+    plan: "pro", subscriptionLogin: true } })), undefined);
+  assert.equal(signInNotice(input(skipped, { creditRefused: true })).kind, "credit_reminder");
+  // Codex r3 P2: nor does the credit reminder name a key source from the config files.
+  const reminder = signInNotice(input(skipped, { creditRefused: true,
+    override: { source: "apiKeyHelper", asks: false } }));
+  assert.equal(reminder.kind, "credit_reminder");
+  assert.deepEqual(reminder.lines, signInNotice(input(skipped, { creditRefused: true })).lines);
+  assert.doesNotMatch(reminder.lines.join(" "), /settings\.json|apiKeyHelper/);
 });
 
 test("colour wraps each line", () => {

@@ -1125,9 +1125,10 @@ export function supportsMessageDisplay(versionOutput: string): boolean {
  * session files, never promote project commands to trusted --settings, and
  * leave an explicit --settings alone (Claude uses only the last one).
  */
-export function planStatusLine(dir: string, settings: string): {
-  file: string; show: (line?: string) => void;
+export function creditStatusLine(dir: string, settings: string, platform = process.platform): {
+  file: string; show: (line: string) => void; clear: () => boolean;
 } | undefined {
+  if (platform === "win32") return undefined;
   try {
     for (const name of ["settings.json", "settings.local.json"]) {
       const project = path.join(process.cwd(), ".claude", name);
@@ -1140,20 +1141,26 @@ export function planStatusLine(dir: string, settings: string): {
     if (current !== undefined && (current?.type !== "command" || typeof current.command !== "string")) {
       return undefined;
     }
-    const advice = path.join(dir, "plan-advice");
-    const file = path.join(dir, "plan-settings.json");
+    const advice = path.join(dir, "credit-advice");
+    const file = path.join(dir, "credit-settings.json");
+    const rendered = path.join(dir, "credit-rendered");
     const quoted = singleQuoteForShell(advice);
-    // Leave stdin intact for the user's original status command.
-    const command = `if [ -s ${quoted} ]; then\n` +
-      `  while IFS= read -r line; do printf '%s\\n' "$line"; done < ${quoted}\nfi\n` +
-      (current?.command ?? "");
+    // A managed setting can override this command. Mark delivery only when it runs.
+    // Pass stdin to the user's command, or drain it so the writer never gets EPIPE.
+    const command = `if [ -s ${quoted} ]; then cat ${quoted} && : > ${singleQuoteForShell(rendered)}; fi\n` +
+      (current?.command || "cat >/dev/null");
     const statusLine = { ...current, type: "command", command };
     fs.writeFileSync(file, JSON.stringify({ statusLine }), { mode: 0o600 });
-    return { file, show(line) {
-      try {
-        if (!line) fs.rmSync(advice, { force: true });
-        else fs.writeFileSync(advice, line + "\n", { mode: 0o600 });
-      } catch { /* The stop hook and exit notice still work. */ }
-    } };
+    return {
+      file,
+      show(line) {
+        try { fs.writeFileSync(advice, line + "\n", { mode: 0o600 }); }
+        catch { /* Fall back to the next prompt and exit. */ }
+      },
+      clear() {
+        try { fs.rmSync(advice, { force: true }); } catch { /* Session cleanup retries. */ }
+        return fs.existsSync(rendered);
+      },
+    };
   } catch { return undefined; }
 }

@@ -1,7 +1,23 @@
 /**
- * Billing advice for confirmed logins and credit refusals. A bare refusal
- * marker can explain a previous failure, but cannot establish who is signed
- * in now. Only a successful status probe can trigger a sign-in warning.
+ * The "no Claude plan" decision from config files, and the credit-refusal
+ * advice. ccc runs the user's own Claude Code, so it only works well signed in
+ * with a Claude Pro or Max plan; on an API key every token is billed by
+ * Anthropic, and a key with no credit is refused outright
+ * (credit_balance_too_low, the most common first-prompt failure). What is said
+ * before Claude Code starts is sign-in-notice.ts's; this module is its
+ * fallback when Claude Code cannot be asked (needsPlanWarning). When
+ * ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY or an apiKeyHelper beats a Claude.ai
+ * login on file, apiKeyOverrideText says so. A credit refusal gets the plan
+ * advice in session and at exit, whatever the sign-in (claude-auth.ts creditNoticeText).
+ *
+ * A credit refusal is also remembered (CREDIT_REFUSED_FILE, a bare marker) until
+ * Anthropic answers a request or a paid tier is on record, so the next launch
+ * can remind the user before the first prompt.
+ *
+ * Which sign-in Claude Code really used is only known from its requests'
+ * auth headers (claude-auth.ts claudeAuthFromHeaders). The last one seen is
+ * kept as a type name in ccc's config directory so the next launch decides on
+ * fact rather than on the config files' guess.
  */
 import type { ApiKeyOverride, ApiKeySource, ClaudeAuthType, ClaudePlan } from "./claude-auth.js";
 /** The file in ccc's config directory holding the last sign-in type Claude Code sent. */
@@ -19,21 +35,15 @@ export interface PlanWarningInput {
     /** A claude.ai login is on file (claudeSubscriptionLogin), whatever else is set. */
     subscriptionLogin?: boolean;
 }
-/** Only apply to a confirmed status, never to the config-file guess. */
-export declare function needsPlanWarning({ auth, plan }: PlanWarningInput): boolean;
+/**
+ * True when Claude Code is on an API key or not signed in, and nothing shows a
+ * paid plan. Any sign of a subscription wins, a stale API-key sighting
+ * included (the user may have run `/login` outside ccc since), so a subscriber
+ * is never warned.
+ */
+export declare function needsPlanWarning(input: PlanWarningInput): boolean;
 /** `claude --version`, `claude doctor` and the like: no session, so no line. */
 export declare function isInfoOnlyRun(args: readonly string[]): boolean;
-/**
- * Whether a credit_balance_too_low refusal gets the advice at exit: for every
- * sign-in type. An OAuth token is no proof of a plan: Claude Code's "Anthropic
- * Console account" sign-in (API usage billing) sends one too, with no plan tier
- * on record, and that is how most new users met this refusal. Only a
- * subscription token with a paid tier on record is spared the advice to
- * `/login` with a plan it already has.
- */
-export declare function creditAdviceApplies(auth: ClaudeAuthType | undefined, plan: ClaudePlan): boolean;
-/** The credit refusal's advice, naming the env variable or setting when one is known. */
-export declare function creditAdviceText(color: boolean, source?: ApiKeySource): string;
 export declare function apiKeyOverrideText(override: ApiKeyOverride, color: boolean): string;
 export interface CreditReminderInput {
     /** A credit refusal is on file from an earlier session (creditRefusedOnFile). */
