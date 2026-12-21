@@ -702,9 +702,10 @@ export function mergeUsageFromSseEvent(data: any, rec: MessagesRecord): void {
 }
 
 /** Merge usage from a non-streaming /v1/messages JSON response body. */
-export function mergeUsageFromJsonBody(body: Buffer, rec: MessagesRecord): void {
+export function mergeUsageFromJsonBody(body: Buffer | { usage?: unknown }, rec: MessagesRecord): void {
   try {
-    mergeUsage(JSON.parse(body.toString("utf-8"))?.usage, rec);
+    const parsed = Buffer.isBuffer(body) ? JSON.parse(body.toString("utf-8")) : body;
+    mergeUsage(parsed?.usage, rec);
   } catch {
     // Not the shape we expected — usage just stays absent.
   }

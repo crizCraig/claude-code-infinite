@@ -8413,7 +8413,7 @@ function forwardAccepted(
         upstream.unreachable = undefined;
         activeUpstreamRes = upstreamRes;
         const contentType = String(upstreamRes.headers["content-type"] ?? "");
-        const isSse = contentType.includes("text/event-stream");
+        const isSse = contentType.split(";", 1)[0].trim().toLowerCase() === "text/event-stream";
         const contentEncoding = String(
           upstreamRes.headers["content-encoding"] ?? "identity"
         ).trim().toLowerCase();
@@ -8424,7 +8424,7 @@ function forwardAccepted(
         let observerFailed = false;
         // Claude Code uses the original wording to classify errors and decide retries.
         // Only inspect the copies already decoded for usage and protocol tracking.
-        const observeError = (body: Buffer | { error?: unknown }) => {
+        const observeError = (body: { error?: unknown }) => {
           const session = policy?.creditSession;
           if (!session) return;
           const code = upstreamErrorCode(body);
@@ -8452,6 +8452,8 @@ function forwardAccepted(
         const appendText =
           appendRecapText &&
           isSse &&
+          // Mixed-case media types are newly observed, never newly rewritten.
+          contentType.includes("text/event-stream") &&
           !compressed &&
           (upstreamRes.statusCode ?? 0) >= 200 &&
           (upstreamRes.statusCode ?? 0) < 300
@@ -8652,11 +8654,6 @@ function forwardAccepted(
               Buffer.concat(observedChunks),
               contentEncoding
             );
-            if (observed && !isSse) {
-              if (rec) mergeUsageFromJsonBody(observed, rec);
-              const status = upstreamRes.statusCode ?? 0;
-              if (status >= 400 && status < 500) observeError(observed);
-            }
           }
           if (isSse) {
             if (compressed && !incrementalDecoder) {
@@ -8666,9 +8663,10 @@ function forwardAccepted(
             sseObserver?.flush();
             completeUpstream(!observerFailed && sawMessageStop);
           } else {
-            completeUpstream(
-              observed !== null && isCompleteJsonResponse(req.url, observed)
-            );
+            const status = upstreamRes.statusCode ?? 0;
+            completeUpstream(observed !== null && observeJsonResponse(
+              req.url, observed, rec, status >= 400 && status < 500 ? observeError : undefined
+            ));
           }
         });
         upstreamRes.on("error", () => {
@@ -8693,12 +8691,18 @@ function forwardAccepted(
   });
 }
 
-function isCompleteJsonResponse(
+/** Share one parse across usage, credit detection and protocol completion. */
+function observeJsonResponse(
   requestUrl: string | undefined,
-  body: Buffer
+  body: Buffer,
+  rec?: MessagesRecord,
+  observeError?: (body: { error?: unknown }) => void
 ): boolean {
   try {
     const parsed = JSON.parse(body.toString("utf-8"));
+    if (!parsed || typeof parsed !== "object") return false;
+    if (rec) mergeUsageFromJsonBody(parsed, rec);
+    observeError?.(parsed);
     const pathname = new URL(requestUrl ?? "/", "http://127.0.0.1").pathname;
     if (pathname.endsWith("/count_tokens")) {
       return (

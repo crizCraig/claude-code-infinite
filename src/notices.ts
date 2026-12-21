@@ -454,14 +454,22 @@ export class SseNoticeRewriter {
   }
 
   private transformEvent(rawEvent: string): string {
-    const dataLine = rawEvent
-      .split("\n")
-      .find((line) => line.startsWith("data:"));
-    if (!dataLine) return rawEvent; // comment/ping-only frame
+    const fields: string[] = [];
+    let eventName: string | undefined;
+    for (const line of rawEvent.split(/\r?\n/)) {
+      const colon = line.indexOf(":");
+      const field = colon < 0 ? line : line.slice(0, colon);
+      if (field !== "data" && field !== "event") continue;
+      // SSE strips at most one space after the colon.
+      const value = colon < 0 ? "" : line.slice(colon + (line[colon + 1] === " " ? 2 : 1));
+      if (field === "data") fields.push(value);
+      else eventName = value;
+    }
+    if (!fields.length) return rawEvent; // comment/ping-only frame
 
     let data: any;
     try {
-      data = JSON.parse(dataLine.slice(5).trim());
+      data = JSON.parse(fields.join("\n"));
     } catch {
       return rawEvent;
     }
@@ -469,11 +477,16 @@ export class SseNoticeRewriter {
 
     if (this.opts.onEvent) {
       try {
-        this.opts.onEvent(data);
+        // The SSE event name wins over a missing or conflicting payload type.
+        // Only the observer sees that override, never the rewriter or client.
+        const override = eventName && eventName !== type && data && typeof data === "object";
+        this.opts.onEvent(override ? { ...data, type: eventName } : data);
       } catch {
         // observer must never break the stream
       }
     }
+    // Joining data fields is for observation only. Preserve multiline frames verbatim.
+    if (fields.length > 1) return rawEvent;
 
     if (
       type === "content_block_delta" &&

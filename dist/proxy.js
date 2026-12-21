@@ -6443,7 +6443,7 @@ function forwardAccepted(req, res, bodyBuffer, opts, upstream, shutdownSignal, r
             upstream.unreachable = undefined;
             activeUpstreamRes = upstreamRes;
             const contentType = String(upstreamRes.headers["content-type"] ?? "");
-            const isSse = contentType.includes("text/event-stream");
+            const isSse = contentType.split(";", 1)[0].trim().toLowerCase() === "text/event-stream";
             const contentEncoding = String(upstreamRes.headers["content-encoding"] ?? "identity").trim().toLowerCase();
             const compressed = contentEncoding !== "" && contentEncoding !== "identity";
             let sawFirstByte = false;
@@ -6480,6 +6480,8 @@ function forwardAccepted(req, res, bodyBuffer, opts, upstream, shutdownSignal, r
             // through untouched and simply carries no link.
             const appendText = appendRecapText &&
                 isSse &&
+                // Mixed-case media types are newly observed, never newly rewritten.
+                contentType.includes("text/event-stream") &&
                 !compressed &&
                 (upstreamRes.statusCode ?? 0) >= 200 &&
                 (upstreamRes.statusCode ?? 0) < 300
@@ -6682,13 +6684,6 @@ function forwardAccepted(req, res, bodyBuffer, opts, upstream, shutdownSignal, r
                 let observed = null;
                 if (observedChunks) {
                     observed = decodeForObservation(Buffer.concat(observedChunks), contentEncoding);
-                    if (observed && !isSse) {
-                        if (rec)
-                            mergeUsageFromJsonBody(observed, rec);
-                        const status = upstreamRes.statusCode ?? 0;
-                        if (status >= 400 && status < 500)
-                            observeError(observed);
-                    }
                 }
                 if (isSse) {
                     if (compressed && !incrementalDecoder) {
@@ -6701,7 +6696,8 @@ function forwardAccepted(req, res, bodyBuffer, opts, upstream, shutdownSignal, r
                     completeUpstream(!observerFailed && sawMessageStop);
                 }
                 else {
-                    completeUpstream(observed !== null && isCompleteJsonResponse(req.url, observed));
+                    const status = upstreamRes.statusCode ?? 0;
+                    completeUpstream(observed !== null && observeJsonResponse(req.url, observed, rec, status >= 400 && status < 500 ? observeError : undefined));
                 }
             });
             upstreamRes.on("error", () => {
@@ -6722,9 +6718,15 @@ function forwardAccepted(req, res, bodyBuffer, opts, upstream, shutdownSignal, r
         upstreamReq.end(bodyBuffer);
     });
 }
-function isCompleteJsonResponse(requestUrl, body) {
+/** Share one parse across usage, credit detection and protocol completion. */
+function observeJsonResponse(requestUrl, body, rec, observeError) {
     try {
         const parsed = JSON.parse(body.toString("utf-8"));
+        if (!parsed || typeof parsed !== "object")
+            return false;
+        if (rec)
+            mergeUsageFromJsonBody(parsed, rec);
+        observeError?.(parsed);
         const pathname = new URL(requestUrl ?? "/", "http://127.0.0.1").pathname;
         if (pathname.endsWith("/count_tokens")) {
             return (typeof parsed?.input_tokens === "number" &&

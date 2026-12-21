@@ -630,5 +630,7 @@ export declare class RequestLogger implements RequestLogSink {
  */
 export declare function mergeUsageFromSseEvent(data: any, rec: MessagesRecord): void;
 /** Merge usage from a non-streaming /v1/messages JSON response body. */
-export declare function mergeUsageFromJsonBody(body: Buffer, rec: MessagesRecord): void;
+export declare function mergeUsageFromJsonBody(body: Buffer | {
+    usage?: unknown;
+}, rec: MessagesRecord): void;
 //# sourceMappingURL=reqlog.d.ts.map
