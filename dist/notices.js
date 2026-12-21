@@ -360,25 +360,14 @@ export class SseNoticeRewriter {
         return rest;
     }
     transformEvent(rawEvent) {
-        const fields = [];
-        let eventName;
-        for (const line of rawEvent.split(/\r?\n/)) {
-            const colon = line.indexOf(":");
-            const field = colon < 0 ? line : line.slice(0, colon);
-            if (field !== "data" && field !== "event")
-                continue;
-            // SSE strips at most one space after the colon.
-            const value = colon < 0 ? "" : line.slice(colon + (line[colon + 1] === " " ? 2 : 1));
-            if (field === "data")
-                fields.push(value);
-            else
-                eventName = value;
-        }
-        if (!fields.length)
+        const dataLine = rawEvent
+            .split("\n")
+            .find((line) => line.startsWith("data:"));
+        if (!dataLine)
             return rawEvent; // comment/ping-only frame
         let data;
         try {
-            data = JSON.parse(fields.join("\n"));
+            data = JSON.parse(dataLine.slice(5).trim());
         }
         catch {
             return rawEvent;
@@ -386,18 +375,12 @@ export class SseNoticeRewriter {
         const type = data?.type;
         if (this.opts.onEvent) {
             try {
-                // The SSE event name wins over a missing or conflicting payload type.
-                // Only the observer sees that override, never the rewriter or client.
-                const override = eventName && eventName !== type && data && typeof data === "object";
-                this.opts.onEvent(override ? { ...data, type: eventName } : data);
+                this.opts.onEvent(data);
             }
             catch {
                 // observer must never break the stream
             }
         }
-        // Joining data fields is for observation only. Preserve multiline frames verbatim.
-        if (fields.length > 1)
-            return rawEvent;
         if (type === "content_block_delta" &&
             data.delta?.type === "text_delta" &&
             typeof data.delta.text === "string") {

@@ -110,8 +110,7 @@ export function mergeUsageFromSseEvent(data, rec) {
 /** Merge usage from a non-streaming /v1/messages JSON response body. */
 export function mergeUsageFromJsonBody(body, rec) {
     try {
-        const parsed = Buffer.isBuffer(body) ? JSON.parse(body.toString("utf-8")) : body;
-        mergeUsage(parsed?.usage, rec);
+        mergeUsage(JSON.parse(body.toString("utf-8"))?.usage, rec);
     }
     catch {
         // Not the shape we expected — usage just stays absent.

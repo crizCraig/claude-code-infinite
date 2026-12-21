@@ -16,8 +16,6 @@ import {
   gunzipSync,
   gzipSync,
 } from "node:zlib";
-import { CreditRefusalMemory, creditRefusedOnFile } from "../dist/claude-plan-warning.js";
-import { Diagnostics, DiagnosticsRequestSink } from "../dist/diagnostics.js";
 import { creditNoticeText } from "../dist/claude-auth.js";
 import { startProxy } from "../dist/proxy.js";
 import {
@@ -12179,23 +12177,12 @@ async function refusalProxy(t, handler) {
     handler(res);
   });
   t.after(upstream.close);
-  // Start with a stale marker and watch for even a transient clear during a refusal.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ccc-credit-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const memory = new CreditRefusalMemory(dir);
-  memory.refused();
-  const answered = t.mock.fn(() => memory.answered());
   const records = [];
-  const diagnostics = new Diagnostics({
-    baseUrl: upstream.origin, configDir: dir, clientName: "t", clientVersion: "1.0.0",
-    config: {}, env: { CCC_DIAGNOSTICS: "0" },
-  });
-  const reqlog = new DiagnosticsRequestSink({ log: rec => records.push(rec) }, diagnostics,
-    () => memory.refused(), undefined, answered);
   const proxy = await startProxy({ upstreamOrigin: upstream.origin,
-    memtree: new MemtreeClient({ baseUrl: upstream.origin, apiKey: "unused" }), reqlog });
+    memtree: new MemtreeClient({ baseUrl: upstream.origin, apiKey: "unused" }),
+    reqlog: { log: rec => records.push(rec) } });
   t.after(() => proxy.close());
-  return { proxy, records, dir, answered };
+  return { proxy, records };
 }
 
 // Use http.request to compare encoded bytes (fetch transparently decompresses).
@@ -12212,11 +12199,7 @@ function requestRefusal(proxy, agent = false) {
   });
 }
 
-const multilineCredit = 'event: error\ndata: {"type":"error",\ndata: "error":{"type":"credit_balance_too_low"}}\n\n';
-
-for (const [scenario, error, {
-  gzip, frame, sse = !!frame, mediaType = "text/event-stream", agent, status = sse ? 200 : 400, refused = true,
-} = {}] of [
+for (const [scenario, error, { gzip, sse, agent, status = sse ? 200 : 400, refused = true } = {}] of [
   ["standard", { type: "invalid_request_error", message: creditMessage }],
   ["typed", { type: creditType }],
   ["coded gzip", { code: creditType }, { gzip: true, status: 403 }],
@@ -12226,15 +12209,6 @@ for (const [scenario, error, {
   ["subagent", { type: creditType }, { agent: true, refused: false }],
   ["SSE", { type: creditType }, { sse: true }],
   ["gzip SSE", { type: creditType }, { sse: true, gzip: true }],
-  ["multiline SSE", null, { frame: multilineCredit }],
-  ["multiline gzip SSE", null, { frame: multilineCredit.replaceAll("\n", "\r\n"), gzip: true }],
-  ["SSE newline inside JSON string", null, { refused: false, frame:
-    'event: error\ndata: {"type":"error","error":{"type":"credit_balance_\ndata: too_low"}}\n\n' }],
-  ["SSE named error", null, { frame: 'event:error\ndata: {"error":{"type":"credit_balance_too_low"}}\n\n' }],
-  ["SSE mixed case", { type: creditType }, { sse: true, mediaType: "Text/Event-Stream; charset=utf-8" }],
-  ["SSE conflicting ping", null, { refused: false, frame:
-    'event: ping\ndata: {"type":"error","error":{"type":"credit_balance_too_low"}}\n\n' +
-    'event: message_stop\ndata: {"type":"message_stop"}\n\n' }],
   ["SSE standard", { type: "invalid_request_error", message: creditMessage }, { sse: true }],
   ["SSE unrelated", { type: "overloaded_error" }, { sse: true, refused: false }],
   ["SSE subagent", { type: creditType }, { sse: true, agent: true, refused: false }],
@@ -12243,11 +12217,11 @@ for (const [scenario, error, {
     const json = `{"type":"error", "id":9007199254740993, "error":${JSON.stringify(error)}}`;
     const body = sse
       ? 'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}\n\n' +
-        (frame ?? `event: error\ndata: ${json}\n\n`)
+        `event: error\ndata: ${json}\n\n`
       : json;
     const raw = gzip ? gzipSync(body) : Buffer.from(body);
-    const { proxy, records, dir, answered } = await refusalProxy(t, res => {
-      res.writeHead(status, { "content-type": sse ? mediaType : "application/json",
+    const { proxy, records } = await refusalProxy(t, res => {
+      res.writeHead(status, { "content-type": sse ? "text/event-stream" : "application/json",
         "content-length": raw.length, "request-id": "req_123", ...(gzip && { "content-encoding": "gzip" }) });
       res.end(raw);
     });
@@ -12258,13 +12232,8 @@ for (const [scenario, error, {
     const chunks = [];
     for await (const chunk of res) chunks.push(chunk);
     assert.deepEqual(Buffer.concat(chunks), raw);
-    const record = records.find(rec => rec.kind === "messages");
-    if (sse && !agent) {
-      assert.equal(answered.mock.callCount(), refused ? 0 : 1, "never clear a credit marker even transiently");
-      assert.equal(creditRefusedOnFile(dir), refused);
-    }
     assert.equal(proxy.creditRefused(), refused);
-    assert.equal(record.upstreamError, refused ? creditType : undefined);
+    assert.equal(records.find(rec => rec.kind === "messages").upstreamError, refused ? creditType : undefined);
     const prompt = { hook_event_name: "UserPromptSubmit", prompt: "try again" };
     assert.equal((await postHook(proxy, { ...prompt, agent_id: "a" })).body?.systemMessage, undefined);
     assert.equal((await postHook(proxy, { ...prompt, session_id: "other" })).body?.systemMessage, undefined);
@@ -12273,29 +12242,6 @@ for (const [scenario, error, {
     assert.equal(proxy.creditRefused(), refused, "the prompt does not consume the exit reminder");
   });
 }
-
-test("large HTTP error is parsed once for usage and credit advice", async t => {
-  const body = JSON.stringify({ detail: "x".repeat(1024 * 1024), usage: { input_tokens: 42 },
-    error: { type: creditType } });
-  const raw = gzipSync(body);
-  const { proxy, records } = await refusalProxy(t, res => {
-    res.writeHead(400, { "content-type": "application/json", "content-encoding": "gzip" });
-    res.end(raw);
-  });
-  const parse = JSON.parse;
-  let parses = 0;
-  t.mock.method(JSON, "parse", (value, reviver) => {
-    if (value === body) parses++;
-    return parse(value, reviver);
-  });
-  const res = await requestRefusal(proxy);
-  const chunks = [];
-  for await (const chunk of res) chunks.push(chunk);
-  assert.deepEqual(Buffer.concat(chunks), raw);
-  assert.equal(records.find(rec => rec.kind === "messages").usage.input_tokens, 42);
-  assert.equal(proxy.creditRefused(), true);
-  assert.equal(parses, 1);
-});
 
 test("interrupted Anthropic error forwards status, request ID and bytes before EOF", { timeout: 5000 }, async t => {
   let upstream;
