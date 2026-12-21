@@ -21,6 +21,7 @@ import {
   signInNoticeApplies,
   waitForEnter,
 } from "../dist/sign-in-notice.js";
+import { creditNoticeText } from "../dist/claude-auth.js";
 import { SIGN_IN_WARNING_KINDS as SCHEMA_KINDS, sanitizeEvent } from "../dist/diagnostics-schema.js";
 
 const ok = (auth, plan = "unknown", extra = {}) =>
@@ -92,13 +93,13 @@ test("a key that beats a Claude login on file gets the override line, not API bi
 test("an earlier credit refusal is repeated unless a paid plan shows now", () => {
   const reminded = signInNotice(input(ok("subscription", "unknown"), { creditRefused: true }));
   assert.equal(reminded.kind, "credit_reminder");
-  assert.match(reminded.lines[0], /^Last time, Anthropic refused.*MemTree credit covers MemTree/);
+  assert.deepEqual(reminded.lines, [creditNoticeText(false)]);
   assert.equal(signInNotice(input(ok("subscription", "max"), { creditRefused: true })), undefined);
   // Signed out since: the sign-in message is the one that helps.
   assert.equal(signInNotice(input(ok("none"), { creditRefused: true })).kind, "not_signed_in");
-  const named = signInNotice(input(ok("api_key"), { creditRefused: true,
+  const withOverride = signInNotice(input(ok("api_key"), { creditRefused: true, color: true,
     override: { source: "ANTHROPIC_AUTH_TOKEN", asks: false } }));
-  assert.match(named.lines[0], /ANTHROPIC_AUTH_TOKEN is set, and it beats \/login/);
+  assert.deepEqual(withOverride.lines, [creditNoticeText(true)]);
 });
 
 test("Claude Code could not be asked: the config files decide, and nothing blocks", () => {

@@ -15,7 +15,6 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { creditAdviceText } from "./claude-plan-warning.js";
 /** "none": Claude Code says nobody is signed in (claude-auth-status.ts); "unknown": can't tell. */
 export const CLAUDE_AUTH_TYPES = [
     "subscription", "api_key", "bedrock", "vertex", "foundry", "none", "unknown",
@@ -136,26 +135,34 @@ export function claudeAuthFromHeaders(headers) {
         return "api_key";
     return "unknown";
 }
-/** A known Anthropic error in a JSON error body, by code; undefined otherwise. */
+const CREDIT_SENTENCE = "Your credit balance is too low to access the Anthropic API.";
+const CREDIT_MESSAGE = CREDIT_SENTENCE + " Please go to Plans & Billing to upgrade or purchase credits.";
+/** Observe a JSON error body or an already decoded SSE error event. */
 export function upstreamErrorCode(body) {
-    const text = typeof body === "string" ? body : body.subarray(0, 16 * 1024).toString("utf8");
-    let message;
+    let error;
     try {
-        message = JSON.parse(text)?.error?.message;
+        const envelope = typeof body === "string" || Buffer.isBuffer(body)
+            ? JSON.parse(body.toString()) : body;
+        error = envelope?.error;
     }
     catch {
         return undefined;
     }
-    return typeof message === "string" && /credit balance is too low/i.test(message)
-        ? CREDIT_BALANCE_TOO_LOW
-        : undefined;
+    if (error?.code === CREDIT_BALANCE_TOO_LOW || error?.type === CREDIT_BALANCE_TOO_LOW) {
+        return CREDIT_BALANCE_TOO_LOW;
+    }
+    // Anthropic also uses a generic invalid_request_error without a code.
+    if (error?.code != null || (error?.type != null && error.type !== "invalid_request_error")) {
+        return undefined;
+    }
+    return error?.message === CREDIT_SENTENCE || error?.message === CREDIT_MESSAGE
+        ? CREDIT_BALANCE_TOO_LOW : undefined;
 }
-/**
- * Printed once when Anthropic answered credit_balance_too_low, whatever the
- * sign-in: an Anthropic Console login sends an OAuth token just like a plan.
- */
-export function creditNoticeText(color, source) {
-    return creditAdviceText(color, source);
+export function creditNoticeText(color) {
+    const text = "Your Anthropic account has no credit for this request. " +
+        "If you have Claude Pro or Max, sign in with /login. Otherwise, add API credit:\n" +
+        "https://platform.claude.com/settings/billing";
+    return color ? `\x1b[33m${text}\x1b[39m` : text;
 }
 // ---------------------------------------------------------------------------
 // Config files

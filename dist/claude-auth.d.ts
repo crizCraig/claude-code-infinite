@@ -69,13 +69,11 @@ export declare function claudeSubscriptionLogin(opts?: ClaudeAuthOptions): boole
 export declare function claudePlanFromConfig(opts?: ClaudeAuthOptions): ClaudePlan;
 /** The sign-in type a request's auth headers show, or undefined when they show none. */
 export declare function claudeAuthFromHeaders(headers: Record<string, string | string[] | undefined>): ClaudeAuthType | undefined;
-/** A known Anthropic error in a JSON error body, by code; undefined otherwise. */
-export declare function upstreamErrorCode(body: Buffer | string): UpstreamErrorCode | undefined;
-/**
- * Printed once when Anthropic answered credit_balance_too_low, whatever the
- * sign-in: an Anthropic Console login sends an OAuth token just like a plan.
- */
-export declare function creditNoticeText(color: boolean, source?: ApiKeySource): string;
+/** Observe a JSON error body or an already decoded SSE error event. */
+export declare function upstreamErrorCode(body: Buffer | string | {
+    error?: unknown;
+}): UpstreamErrorCode | undefined;
+export declare function creditNoticeText(color: boolean): string;
 /** "claude_max" + "default_claude_max_20x" → "max_20x"; "pro" → "pro". */
 export declare function planFrom(type: string | undefined, rateTier: string | undefined): ClaudePlan;
 //# sourceMappingURL=claude-auth.d.ts.map

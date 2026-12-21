@@ -57,7 +57,7 @@ import { claudeDesktopInstalled, claudeDesktopOnlyText, claudeMissingText, cwdHi
 import { INSTALL_PROMPT_ENV, offerClaudeInstall, runInstaller } from "./claude-install.js";
 import { RateLimitNotices, rateLimitNoticeText } from "./rate-limit.js";
 import { apiKeyOverride, claudeAuthFromConfig, claudePlanFromConfig, claudeSubscriptionLogin, creditNoticeText, envApiKeySet, } from "./claude-auth.js";
-import { CreditRefusalMemory, creditAdviceApplies, isInfoOnlyRun, readSeenClaudeAuth, writeSeenClaudeAuth, } from "./claude-plan-warning.js";
+import { CreditRefusalMemory, isInfoOnlyRun, readSeenClaudeAuth, writeSeenClaudeAuth, } from "./claude-plan-warning.js";
 import { probeAnswersForSession, probeClaudeAuthStatus, skippedProbe, } from "./claude-auth-status.js";
 import { mayWaitForEnter, presentSignInNotice, sessionProbe, signInNotice, signInNoticeApplies, SignInTracker, } from "./sign-in-notice.js";
 import { exitResumeHint } from "./resume-hint.js";
@@ -551,8 +551,6 @@ async function main() {
     const reqlog = new RequestLogger();
     // The proxy and MemTree client log through this tee: unchanged lines in the
     // request log, plus a few allowlisted numbers for diagnostics.
-    // Anthropic refusing for no credit gets one line as ccc exits, whatever the sign-in.
-    let creditTooLow = false;
     // Anthropic's 429/529 (rate-limit.ts): said on the next prompt and at exit, or
     // right away on stderr in a print run. Claude Code's own retries are untouched.
     const rateLimits = new RateLimitNotices();
@@ -571,12 +569,7 @@ async function main() {
     };
     // A sign-in completed after ccc's warning, between launches or mid-session.
     const signInTracker = new SignInTracker(getConfigDir(), (event) => diagnostics.record("sign_in_completed", { ...event }));
-    const observedLog = new DiagnosticsRequestSink(reqlog, diagnostics, (auth) => {
-        if (!creditAdviceApplies(auth, claudeSignIn.plan))
-            return;
-        creditTooLow = true;
-        creditMemory.refused();
-    }, (auth) => {
+    const observedLog = new DiagnosticsRequestSink(reqlog, diagnostics, () => creditMemory.refused(), (auth) => {
         // The next launch's no-plan line goes by what Claude Code really sent.
         if (auth !== claudeSignIn.seen)
             writeSeenClaudeAuth(getConfigDir(), auth);
@@ -933,12 +926,11 @@ async function main() {
             color: terminalSupportsColor(),
         });
         // Print/non-TTY stdout is Claude's alone: the notice goes to stderr there.
-        // A new key the user may have declined at Claude Code's question isn't named.
-        const source = keyOverride?.asks ? undefined : keyOverride?.source;
+        const creditTooLow = proxy.creditRefused();
         if (creditTooLow && !interactiveUi)
-            console.error(creditNoticeText(false, source));
+            console.error(creditNoticeText(false));
         const credit = creditTooLow && interactiveUi
-            ? `${creditNoticeText(terminalSupportsColor(), source)}\n`
+            ? `${creditNoticeText(terminalSupportsColor())}\n`
             : "";
         const limit = interactiveUi ? rateLimits.exitLine() : undefined;
         const exitText = `${limit ? `${limit}\n` : ""}${credit}${hint ?? ""}`;

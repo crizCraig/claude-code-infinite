@@ -1,6 +1,6 @@
 // The "no Claude plan" line (claude-plan-warning.ts): shown before the first
 // prompt when Claude Code is on an API key or not signed in, never for a
-// subscription; the same advice when Anthropic answers credit_balance_too_low.
+// subscription. Credit refusals are independent of the plan.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -16,10 +16,10 @@ import { claudeAuthFromConfig, creditNoticeText } from "../dist/claude-auth.js";
 import { Diagnostics, DiagnosticsRequestSink } from "../dist/diagnostics.js";
 import { sanitizeEvent } from "../dist/diagnostics-schema.js";
 
-test("credit_balance_too_low gets the plan advice, with the Console sign-in named", () => {
-  assert.match(creditNoticeText(false), /Pro or Max.*\/login.*Claude account with subscription/);
-  assert.match(creditNoticeText(false), /a Console sign-in, an API key/);
-  assert.match(creditNoticeText(false), /Your MemTree credit covers MemTree, not Claude itself/);
+test("credit_balance_too_low gives the same login and billing options to everyone", () => {
+  assert.equal(creditNoticeText(false), "Your Anthropic account has no credit for this request. " +
+    "If you have Claude Pro or Max, sign in with /login. " +
+    "Otherwise, add API credit:\nhttps://platform.claude.com/settings/billing");
 });
 
 test("warns on an API key or no sign-in, unless a paid plan is recorded", () => {
@@ -153,15 +153,6 @@ test("diagnostics: the warning is recorded by sign-in type only", () => {
     { name: "no_plan_warning", t: 5 });
 });
 
-test("the exit credit advice is for every sign-in type without a paid tier", async () => {
-  const { creditAdviceApplies } = await import("../dist/claude-plan-warning.js");
-  // An OAuth token is also how Claude Code signs in to an Anthropic Console
-  // account (API usage billing), whose refusal is the commonest first-run failure.
-  for (const auth of ["api_key", undefined, "subscription", "unknown"]) {
-    assert.equal(creditAdviceApplies(auth, "unknown"), true, String(auth));
-  }
-});
-
 // A credit refusal is remembered (as a bare marker) so the next launch says why
 // before the first prompt, instead of after every prompt has failed again: on
 // 2026-10-21, 3 of 4 new users retried several sessions on a sign-in Anthropic
@@ -205,6 +196,9 @@ test("the tee reports a request Anthropic answered, so a stale refusal can be fo
   const rec = (extra) => ({ kind: "messages", turnType: "first-user", ...extra });
   sink.log(rec({ claudeAuth: "subscription", upstreamStatus: 400,
                  upstreamError: "credit_balance_too_low" }));
+  // A stream can fail after the HTTP 200. Never clear the marker, even transiently.
+  sink.log(rec({ claudeAuth: "subscription", upstreamStatus: 200,
+                 upstreamError: "credit_balance_too_low" }));
   sink.log(rec({ claudeAuth: "subscription", upstreamStatus: 429 }));
   sink.log(rec({ claudeAuth: "subscription" })); // no answer (aborted, network)
   assert.equal(ok.length, 0);
@@ -222,6 +216,7 @@ test("a side request's 2xx does not count as the sign-in working again", () => {
   const sink = new DiagnosticsRequestSink(undefined, diagnostics, undefined, undefined,
     () => ok.push(true));
   sink.log({ kind: "messages", turnType: "side-request", upstreamStatus: 200 });
+  sink.log({ kind: "messages", turnType: "tool", routeLane: "agent", upstreamStatus: 200 });
   assert.equal(ok.length, 0);
   sink.log({ kind: "messages", turnType: "tool", upstreamStatus: 200 });
   assert.equal(ok.length, 1);

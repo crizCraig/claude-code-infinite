@@ -336,6 +336,8 @@ export interface RunningProxy {
      * then, and again after /clear until its first turn.
      */
     mainSessionId: () => string | undefined;
+    /** Whether the current main session received a credit refusal, for the exit notice. */
+    creditRefused: () => boolean;
     /**
      * The pid of the Claude Code process this ccc launched. Its memtree MCP server (a
      * child of that process) is then told which session the process is on
@@ -416,6 +418,12 @@ interface ProxyState {
     notices: NoticeDeliveryQueue;
     /** RunningProxy.mainSessionId. */
     resumableMainSession?: string;
+    /** Requests keep their session object so a late refusal cannot follow /clear. */
+    creditSession?: {
+        id?: string;
+        refused: boolean;
+        promptShown?: boolean;
+    };
     /** The session ccc's own Claude Code process is on (its newest SessionStart hook). */
     hostSession?: string;
     /** RunningProxy.setHostPid. */

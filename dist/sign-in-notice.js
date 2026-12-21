@@ -18,9 +18,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as readline from "node:readline";
-import { CLAUDE_AUTH_TYPES } from "./claude-auth.js";
+import { CLAUDE_AUTH_TYPES, creditNoticeText } from "./claude-auth.js";
 import { isCi } from "./install-ping.js";
-import { apiKeyOverrideText, creditReminderText, needsCreditReminder, needsPlanWarning, PAID_PLANS, } from "./claude-plan-warning.js";
+import { apiKeyOverrideText, needsCreditReminder, needsPlanWarning, PAID_PLANS, } from "./claude-plan-warning.js";
 export const PLAN_URL = "https://claude.ai/upgrade";
 export const MEMTREE_CREDIT_LINE = "Your MemTree credit covers MemTree, not Claude itself.";
 export const NOT_SIGNED_IN_LINES = [
@@ -78,11 +78,7 @@ export function signInNotice(input) {
         return undefined;
     const plan = PAID_PLANS.includes(status?.plan ?? "unknown") ? status.plan : input.fallback.plan;
     if (needsCreditReminder({ refused: input.creditRefused, plan }) && auth !== "none") {
-        // A skipped probe (--settings, --setting-sources, --bare): the key's source as read
-        // from the config files may not be this session's, so it isn't named.
-        const skipped = input.probe.result === "skipped";
-        const source = input.override?.asks || skipped ? undefined : input.override?.source;
-        return notice("credit_reminder", [yellow(creditReminderText(source), input.color)]);
+        return notice("credit_reminder", [creditNoticeText(input.color)]);
     }
     if (status && status.auth !== "unknown") {
         return noticeFromStatus(status.auth, status.plan, status.keySource, input);

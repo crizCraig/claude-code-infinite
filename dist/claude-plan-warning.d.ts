@@ -8,18 +8,18 @@
  * fallback when Claude Code cannot be asked (needsPlanWarning). When
  * ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY or an apiKeyHelper beats a Claude.ai
  * login on file, apiKeyOverrideText says so. A credit refusal gets the plan
- * advice as ccc exits, whatever the sign-in (claude-auth.ts creditNoticeText).
+ * advice in session and at exit, whatever the sign-in (claude-auth.ts creditNoticeText).
  *
  * A credit refusal is also remembered (CREDIT_REFUSED_FILE, a bare marker) until
  * Anthropic answers a request or a paid tier is on record, so the next launch
- * gives the same advice before the first prompt rather than after it fails.
+ * can remind the user before the first prompt.
  *
  * Which sign-in Claude Code really used is only known from its requests'
  * auth headers (claude-auth.ts claudeAuthFromHeaders). The last one seen is
  * kept as a type name in ccc's config directory so the next launch decides on
  * fact rather than on the config files' guess.
  */
-import type { ApiKeyOverride, ApiKeySource, ClaudeAuthType, ClaudePlan } from "./claude-auth.js";
+import type { ApiKeyOverride, ClaudeAuthType, ClaudePlan } from "./claude-auth.js";
 /** The file in ccc's config directory holding the last sign-in type Claude Code sent. */
 export declare const SEEN_AUTH_FILE = "claude-auth-seen";
 /** Present while Anthropic's last answer to Claude Code was a credit refusal. */
@@ -44,17 +44,6 @@ export interface PlanWarningInput {
 export declare function needsPlanWarning(input: PlanWarningInput): boolean;
 /** `claude --version`, `claude doctor` and the like: no session, so no line. */
 export declare function isInfoOnlyRun(args: readonly string[]): boolean;
-/**
- * Whether a credit_balance_too_low refusal gets the advice at exit: for every
- * sign-in type. An OAuth token is no proof of a plan: Claude Code's "Anthropic
- * Console account" sign-in (API usage billing) sends one too, with no plan tier
- * on record, and that is how most new users met this refusal. Only a
- * subscription token with a paid tier on record is spared the advice to
- * `/login` with a plan it already has.
- */
-export declare function creditAdviceApplies(auth: ClaudeAuthType | undefined, plan: ClaudePlan): boolean;
-/** The credit refusal's advice, naming the env variable or setting when one is known. */
-export declare function creditAdviceText(color: boolean, source?: ApiKeySource): string;
 export declare function apiKeyOverrideText(override: ApiKeyOverride, color: boolean): string;
 export interface CreditReminderInput {
     /** A credit refusal is on file from an earlier session (creditRefusedOnFile). */
@@ -86,6 +75,4 @@ export declare function markCreditRefused(configDir: string): void;
 /** Forget a remembered credit refusal; never throws. */
 export declare function clearCreditRefused(configDir: string): void;
 export declare function creditRefusedOnFile(configDir: string): boolean;
-/** Before the first prompt: an earlier session's credit refusal and its advice (uncoloured). */
-export declare function creditReminderText(source: ApiKeySource | undefined): string;
 //# sourceMappingURL=claude-plan-warning.d.ts.map

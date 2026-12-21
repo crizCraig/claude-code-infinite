@@ -291,23 +291,23 @@ export class DiagnosticsRequestSink implements RequestLogSink {
       this.diagnostics.record("first_turn", fields);
     }
     const status = rec.upstreamStatus;
-    if (!this.firstAnswer && human && typeof status === "number" && status >= 200 && status < 300) {
+    // An SSE error can arrive after the HTTP 200. It must not clear a credit reminder.
+    const answered = typeof status === "number" && status >= 200 && status < 300 && !rec.upstreamError;
+    if (!this.firstAnswer && human && answered) {
       // first_turn is the first attempt, whatever its outcome; this is the first success.
       this.firstAnswer = true;
       this.diagnostics.record("first_answer", fields);
     }
-    this.observeMessageErrors(rec, fields);
+    this.observeMessageErrors(rec, fields, answered);
   }
 
   private observeMessageErrors(
-    rec: Extract<RequestRecord, { kind: "messages" }>, fields: Record<string, unknown>
+    rec: Extract<RequestRecord, { kind: "messages" }>, fields: Record<string, unknown>, answered: boolean
   ): void {
     const status = rec.upstreamStatus;
-    // Claude Code's own side requests (the security monitor) don't speak for its turns.
-    if (typeof status === "number" && status >= 200 && status < 300 &&
-        rec.turnType !== "side-request") {
-      this.onUpstreamOk?.();
-    }
+    // Only the main conversation can raise or clear its credit notice.
+    const mainConversation = !rec.notConversation && rec.turnType !== "side-request" &&
+      (rec.routeLane === undefined || rec.routeLane === "main");
     if (typeof status === "number" && status >= 400) {
       this.diagnostics.recordLimited(`upstream:${status}`, "upstream_error", fields);
     }
@@ -316,11 +316,11 @@ export class DiagnosticsRequestSink implements RequestLogSink {
       this.diagnostics.recordLimited(`rate_limit:${kind}`, "rate_limit",
         { kind, status: limitStatus });
     }
-    const answered = typeof status === "number" && status >= 200 && status < 300;
+    if (mainConversation && answered) this.onUpstreamOk?.();
     if ((rec.rateLimit || answered) && mainTurn(rec)) {
       this.onMainTurnAnswer?.(rec.rateLimit ?? null, Date.now() - (rec.totalMs ?? 0));
     }
-    if (rec.upstreamError === CREDIT_BALANCE_TOO_LOW) {
+    if (mainConversation && rec.upstreamError === CREDIT_BALANCE_TOO_LOW) {
       this.diagnostics.recordLimited("credit", "error", { code: CREDIT_BALANCE_TOO_LOW });
       this.onCreditBalanceTooLow?.(rec.claudeAuth);
       // An API key's refusal; a subscription token's header (extra usage spent) stays one.

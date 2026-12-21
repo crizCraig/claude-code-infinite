@@ -491,3 +491,98 @@ test("ccc --resume <id> forwards the existing session and uses absolute Windows 
   }
   assert.equal(fs.readFileSync(transcript, "utf8"), '{"type":"user"}\n');
 });
+
+for (const scenario of ["main", "subagent", "clear", "print"]) {
+  test(`credit exit fallback — ${scenario}`, { timeout: 30_000 }, async t => {
+    const server = http.createServer((req, res) => {
+      req.resume();
+      res.setHeader("content-type", "application/json");
+      if (req.url !== "/v1/messages") return res.end(JSON.stringify({ paid: true, sessions: [] }));
+      res.writeHead(400);
+      res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error",
+        message: "Your credit balance is too low to access the Anthropic API." } }));
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => server.close());
+    const origin = "http://127.0.0.1:" + server.address().port;
+    const print = scenario === "print";
+    const sessionScript = `
+      const response = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages", {
+        method: "POST", headers: { "content-type": "application/json",
+          "x-claude-code-session-id": "session-1",
+          ...(${scenario === "subagent"} && { "x-claude-code-agent-id": "agent-1" }) },
+        body: JSON.stringify({ model: "claude-x", max_tokens: 64,
+          messages: [{ role: "user", content: "hi" }] }),
+      });
+      if (response.status !== 400) throw Error(await response.text());
+      await response.text();
+      if (${scenario === "clear"}) {
+        const dir = args[args.indexOf("--plugin-dir") + 1];
+        const url = JSON.parse(fs.readFileSync(dir + "/hooks/hooks.json")).hooks.Stop[0].hooks[0].url;
+        const clear = await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ hook_event_name: "SessionStart", source: "clear", session_id: "session-2" }) });
+        if (!clear.ok) throw Error(await clear.text());
+      }
+    `;
+    const { code, stdout, stderr } = await runCcc(print ? ["-p", "hi"] : [], {
+      CCC_LOCAL_BASE_URL: origin, CCC_ANTHROPIC_UPSTREAM: origin, CCC_HTTPS_PROXY_MODE: "0",
+      CCC_MEMTREE_MCP: "0", CCC_MEMTREE_LINK: "off", CCC_STATUSLINE_AUTO: "0",
+    }, { sessionScript, authStatus: { loggedIn: true, authMethod: "oauth_token" } },
+    print ? [] : ["--import", "data:text/javascript," +
+      encodeURIComponent("process.stdin.isTTY = process.stdout.isTTY = true;")]);
+    assert.equal(code, 0, stderr);
+    const result = JSON.parse(stdout.split("\n").find(line => line.startsWith('{"type":"result"')));
+    const advice = /Your Anthropic account has no credit for this request\./g;
+    assert.equal((stdout.match(advice) ?? []).length, scenario === "main" ? 1 : 0, stdout);
+    assert.equal((stderr.match(advice) ?? []).length, print ? 1 : 0, stderr);
+    assert.ok(!result.args.some(arg => /^--settings(?:=|$)/.test(arg)));
+    assert.ok(!result.hooks?.includes("StopFailure"));
+  });
+}
+
+// Opt in with CCC_TEST_REAL_CLAUDE=1 and Claude Code on PATH (verified with 2.1.353).
+test("real Claude Code classifies a credit refusal without retrying", {
+  skip: process.env.CCC_TEST_REAL_CLAUDE !== "1", timeout: 40_000,
+}, async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ccc-real-credit-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const config = path.join(home, ".claude-code-infinite");
+  fs.mkdirSync(config);
+  fs.writeFileSync(path.join(config, "config.json"), JSON.stringify({
+    localPolychatApiKey: "sk-00000000000000000000000000000000",
+    diagnostics: false, updateCheck: false, autoUpdate: false,
+  }));
+  let attempts = 0;
+  const server = http.createServer((req, res) => {
+    req.resume();
+    res.setHeader("content-type", "application/json");
+    if (req.url.split("?")[0] !== "/v1/messages") {
+      return res.end(JSON.stringify({ paid: true, sessions: [] }));
+    }
+    attempts++;
+    res.writeHead(400, { "request-id": "req_credit" });
+    res.end(JSON.stringify({ type: "error", request_id: "req_credit", error: {
+      type: "invalid_request_error",
+      message: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.",
+    } }));
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const env = {
+    PATH: process.env.PATH, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
+    CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-fixture", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    DISABLE_AUTOUPDATER: "1", CCC_LOCAL_BASE_URL: origin, CCC_ANTHROPIC_UPSTREAM: origin,
+    CCC_MEMTREE_MCP: "0", CCC_STATUSLINE_AUTO: "0", CCC_HTTPS_PROXY_MODE: "0", CCC_MEMTREE_LINK: "off",
+  };
+  const result = await promisify(execFile)(process.execPath,
+    [CLI, "local", "-p", "hello", "--output-format", "stream-json", "--verbose"],
+    { cwd: home, env, timeout: 30_000 }).catch(error => error);
+  assert.equal(result.code, 1, result.stderr);
+  const answer = result.stdout.trim().split("\n").map(line => JSON.parse(line))
+    .find(event => event.type === "assistant");
+  assert.deepEqual([attempts, answer?.error, answer?.api_error_status, answer?.request_id],
+    [1, "billing_error", 400, "req_credit"]);
+  assert.match(answer.message.content[0].text, /Credit balance is too low/);
+  assert.match(result.stderr, /Your Anthropic account has no credit for this request\./);
+});

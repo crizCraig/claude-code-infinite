@@ -16,6 +16,7 @@ import {
   gunzipSync,
   gzipSync,
 } from "node:zlib";
+import { creditNoticeText } from "../dist/claude-auth.js";
 import { startProxy } from "../dist/proxy.js";
 import {
   checkCompressedHistory,
@@ -12164,4 +12165,99 @@ test("MemTree tool reads carry the tool and session on to the server; malformed 
     upstream.close();
     memtreeSrv.close();
   }
+});
+
+const creditMessage = "Your credit balance is too low to access the Anthropic API. " +
+  "Please go to Plans & Billing to upgrade or purchase credits.";
+const creditType = "credit_balance_too_low";
+
+async function refusalProxy(t, handler) {
+  const upstream = await listen((req, res) => {
+    req.resume();
+    handler(res);
+  });
+  t.after(upstream.close);
+  const records = [];
+  const proxy = await startProxy({ upstreamOrigin: upstream.origin,
+    memtree: new MemtreeClient({ baseUrl: upstream.origin, apiKey: "unused" }),
+    reqlog: { log: rec => records.push(rec) } });
+  t.after(() => proxy.close());
+  return { proxy, records };
+}
+
+// Use http.request to compare encoded bytes (fetch transparently decompresses).
+function requestRefusal(proxy, agent = false) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: "127.0.0.1", port: proxy.port, path: "/v1/messages", method: "POST",
+      headers: { "content-type": "application/json", "accept-encoding": "gzip",
+        "x-claude-code-session-id": "session-1", ...(agent && { "x-claude-code-agent-id": "agent-1" }) },
+    }, resolve);
+    req.on("error", reject);
+    req.end(JSON.stringify({ model: "claude-x", max_tokens: 64, stream: true,
+      messages: [{ role: "user", content: "hi" }] }));
+  });
+}
+
+for (const [scenario, error, { gzip, sse, agent, status = sse ? 200 : 400, refused = true } = {}] of [
+  ["standard", { type: "invalid_request_error", message: creditMessage }],
+  ["typed", { type: creditType }],
+  ["coded gzip", { code: creditType }, { gzip: true, status: 403 }],
+  ["validation", { code: "invalid_field", message: "Credit balance too low is not an allowed label." }, { refused: false }],
+  ["usage limit", { message: "Usage limit reached" }, { refused: false }],
+  ["server error", { type: creditType }, { status: 500, refused: false }],
+  ["subagent", { type: creditType }, { agent: true, refused: false }],
+  ["SSE", { type: creditType }, { sse: true }],
+  ["gzip SSE", { type: creditType }, { sse: true, gzip: true }],
+  ["SSE standard", { type: "invalid_request_error", message: creditMessage }, { sse: true }],
+  ["SSE unrelated", { type: "overloaded_error" }, { sse: true, refused: false }],
+  ["SSE subagent", { type: creditType }, { sse: true, agent: true, refused: false }],
+]) {
+  test(`Anthropic error passes through unchanged — ${scenario}`, async t => {
+    const json = `{"type":"error", "id":9007199254740993, "error":${JSON.stringify(error)}}`;
+    const body = sse
+      ? 'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}\n\n' +
+        `event: error\ndata: ${json}\n\n`
+      : json;
+    const raw = gzip ? gzipSync(body) : Buffer.from(body);
+    const { proxy, records } = await refusalProxy(t, res => {
+      res.writeHead(status, { "content-type": sse ? "text/event-stream" : "application/json",
+        "content-length": raw.length, "request-id": "req_123", ...(gzip && { "content-encoding": "gzip" }) });
+      res.end(raw);
+    });
+    const res = await requestRefusal(proxy, agent);
+    assert.equal(res.statusCode, status);
+    assert.equal(res.headers["request-id"], "req_123");
+    assert.equal(res.headers["content-encoding"], gzip ? "gzip" : undefined);
+    const chunks = [];
+    for await (const chunk of res) chunks.push(chunk);
+    assert.deepEqual(Buffer.concat(chunks), raw);
+    assert.equal(proxy.creditRefused(), refused);
+    assert.equal(records.find(rec => rec.kind === "messages").upstreamError, refused ? creditType : undefined);
+    const prompt = { hook_event_name: "UserPromptSubmit", prompt: "try again" };
+    assert.equal((await postHook(proxy, { ...prompt, agent_id: "a" })).body?.systemMessage, undefined);
+    assert.equal((await postHook(proxy, { ...prompt, session_id: "other" })).body?.systemMessage, undefined);
+    assert.equal((await postHook(proxy, prompt)).body?.systemMessage, refused ? creditNoticeText(false) : undefined);
+    assert.equal((await postHook(proxy, prompt)).body?.systemMessage, undefined);
+    assert.equal(proxy.creditRefused(), refused, "the prompt does not consume the exit reminder");
+  });
+}
+
+test("interrupted Anthropic error forwards status, request ID and bytes before EOF", { timeout: 5000 }, async t => {
+  let upstream;
+  const { proxy } = await refusalProxy(t, res => {
+    upstream = res;
+    res.writeHead(400, { "request-id": "req_partial", "content-type": "application/json" });
+    res.write('{"error":');
+    const timer = setTimeout(() => res.destroy(), 2000);
+    res.on("close", () => clearTimeout(timer));
+  });
+  const response = await requestRefusal(proxy);
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.headers["request-id"], "req_partial");
+  const stream = response[Symbol.asyncIterator]();
+  assert.equal((await stream.next()).value.toString(), '{"error":');
+  upstream.destroy();
+  await assert.rejects(stream.next(), { code: "ECONNRESET" });
+  assert.equal(proxy.creditRefused(), false);
 });

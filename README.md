@@ -719,13 +719,15 @@ retry.").
 
 ### "Credit balance too low"
 
-`ccc` isn't free Claude: it runs your own Claude Code with your own Anthropic login. When
-Anthropic answers "credit balance too low", Claude Code is billing an API key, an
-Anthropic Console account (API usage billing) or a Claude account without a paid plan, and
-that balance is empty. `ccc` says so as it exits, and again before the first prompt of the
-next launch until a request goes through. Sign in with a Claude Pro or Max plan: run
-`claude`, `/logout`, then `/login` and choose "Claude account with subscription" (not
-"Anthropic Console account"). Or add credit.
+When Anthropic refuses a main conversation request for lack of credit, Claude
+Code immediately shows “Credit balance too low · Add funds”. `ccc` passes the
+response through unchanged and shows the advice below on your next prompt
+(once per session) and at exit (on stderr in print mode). `/clear` resets the
+session reminders. The same wording appears on the next launch if the credit
+reminder still applies.
+
+> Your Anthropic account has no credit for this request. If you have Claude Pro or Max, sign in with /login. Otherwise, add API credit:<br>
+> https://platform.claude.com/settings/billing
 
 `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and an `apiKeyHelper` setting beat `/login`:
 with one of them set, Claude Code bills that key even when you're signed in with a plan.

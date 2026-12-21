@@ -8,11 +8,11 @@
  * fallback when Claude Code cannot be asked (needsPlanWarning). When
  * ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY or an apiKeyHelper beats a Claude.ai
  * login on file, apiKeyOverrideText says so. A credit refusal gets the plan
- * advice as ccc exits, whatever the sign-in (claude-auth.ts creditNoticeText).
+ * advice in session and at exit, whatever the sign-in (claude-auth.ts creditNoticeText).
  *
  * A credit refusal is also remembered (CREDIT_REFUSED_FILE, a bare marker) until
  * Anthropic answers a request or a paid tier is on record, so the next launch
- * gives the same advice before the first prompt rather than after it fails.
+ * can remind the user before the first prompt.
  *
  * Which sign-in Claude Code really used is only known from its requests'
  * auth headers (claude-auth.ts claudeAuthFromHeaders). The last one seen is
@@ -21,24 +21,10 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-/**
- * What a credit refusal means: the sign-in bills prepaid credit (an API key, or
- * Claude Code's keyless "Anthropic Console account" sign-in, which sends an
- * OAuth token too) or is a Claude account without a paid plan, and that
- * balance is empty.
- */
-const CREDIT_ADVICE = "Claude Code is billing an Anthropic API account (a Console sign-in, an API key, or a " +
-    "Claude account without Pro or Max), and it has no credit left. Your MemTree credit covers " +
-    "MemTree, not Claude itself. To use Claude Pro or Max instead, run /login in Claude Code and " +
-    "choose \"Claude account with subscription\" (no plan yet? https://claude.ai/upgrade).";
-const CREDIT_TEXT = `Anthropic refused Claude Code's request: credit balance too low. ${CREDIT_ADVICE}`;
-const CREDIT_ENV_HINT = " If ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set, unset it too: it beats /login.";
 /** The file in ccc's config directory holding the last sign-in type Claude Code sent. */
 export const SEEN_AUTH_FILE = "claude-auth-seen";
 /** Present while Anthropic's last answer to Claude Code was a credit refusal. */
 export const CREDIT_REFUSED_FILE = "claude-credit-refused";
-const CREDIT_REMINDER_LEAD = "Last time, Anthropic refused Claude Code's requests: credit " +
-    "balance too low. ";
 export const PAID_PLANS = [
     "pro", "max", "max_5x", "max_20x", "team", "enterprise",
 ];
@@ -73,22 +59,6 @@ export function isInfoOnlyRun(args) {
     const end = args.indexOf("--");
     return (end === -1 ? args : args.slice(0, end)).some((a) => INFO_FLAGS.includes(a));
 }
-/**
- * Whether a credit_balance_too_low refusal gets the advice at exit: for every
- * sign-in type. An OAuth token is no proof of a plan: Claude Code's "Anthropic
- * Console account" sign-in (API usage billing) sends one too, with no plan tier
- * on record, and that is how most new users met this refusal. Only a
- * subscription token with a paid tier on record is spared the advice to
- * `/login` with a plan it already has.
- */
-export function creditAdviceApplies(auth, plan) {
-    return !(auth === "subscription" && PAID_PLANS.includes(plan));
-}
-/** The credit refusal's advice, naming the env variable or setting when one is known. */
-export function creditAdviceText(color, source) {
-    const text = `${CREDIT_TEXT}${creditSourceHint(source)}`;
-    return color ? `\x1b[33m${text}\x1b[39m` : text;
-}
 export function apiKeyOverrideText(override, color) {
     const text = override.source === "apiKeyHelper"
         ? "Claude Code's settings set an apiKeyHelper, so Claude Code bills that API key instead " +
@@ -99,16 +69,6 @@ export function apiKeyOverrideText(override, color) {
             : `${override.source} is set, so Claude Code bills that API key instead of your Pro/Max ` +
                 "plan. Unset it (or run `ccc` without it) to use your plan.";
     return color ? `\x1b[33m${text}\x1b[39m` : text;
-}
-function creditSourceHint(source) {
-    if (source === "apiKeyHelper") {
-        return " Claude Code's settings set an apiKeyHelper, and it beats /login: remove it " +
-            "from settings.json.";
-    }
-    if (source) {
-        return ` ${source} is set, and it beats /login: unset it (or run \`ccc\` without it).`;
-    }
-    return CREDIT_ENV_HINT;
 }
 /** True when an earlier session was refused for credit and no paid tier is on record yet. */
 export function needsCreditReminder(input) {
@@ -176,13 +136,5 @@ export function clearCreditRefused(configDir) {
 }
 export function creditRefusedOnFile(configDir) {
     return fs.existsSync(path.join(configDir, CREDIT_REFUSED_FILE));
-}
-/** Before the first prompt: an earlier session's credit refusal and its advice (uncoloured). */
-export function creditReminderText(source) {
-    return `${CREDIT_REMINDER_LEAD}${creditAdviceBody(source)}`;
-}
-/** The credit advice after its "Anthropic refused…" sentence, with the source hint. */
-function creditAdviceBody(source) {
-    return `${CREDIT_ADVICE}${creditSourceHint(source)}`;
 }
 //# sourceMappingURL=claude-plan-warning.js.map

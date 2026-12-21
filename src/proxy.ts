@@ -186,7 +186,7 @@ import { conservativeBodyTokens } from "./token-estimate.js";
 import { bodyImages } from "./image-tokens.js";
 import { bodyShape, prefixDigest } from "./body-shape.js";
 import type { DiagnosticsRecorder } from "./diagnostics.js";
-import { claudeAuthFromHeaders, upstreamErrorCode } from "./claude-auth.js";
+import { claudeAuthFromHeaders, creditNoticeText, upstreamErrorCode } from "./claude-auth.js";
 import { rateLimitFromResponse } from "./rate-limit.js";
 import type { UrlOpener } from "./open-url.js";
 import {
@@ -509,6 +509,8 @@ export interface RunningProxy {
    * then, and again after /clear until its first turn.
    */
   mainSessionId: () => string | undefined;
+  /** Whether the current main session received a credit refusal, for the exit notice. */
+  creditRefused: () => boolean;
   /**
    * The pid of the Claude Code process this ccc launched. Its memtree MCP server (a
    * child of that process) is then told which session the process is on
@@ -599,6 +601,8 @@ interface ProxyState {
   notices: NoticeDeliveryQueue;
   /** RunningProxy.mainSessionId. */
   resumableMainSession?: string;
+  /** Requests keep their session object so a late refusal cannot follow /clear. */
+  creditSession?: { id?: string; refused: boolean; promptShown?: boolean };
   /** The session ccc's own Claude Code process is on (its newest SessionStart hook). */
   hostSession?: string;
   /** RunningProxy.setHostPid. */
@@ -1376,6 +1380,7 @@ export function startProxy(opts: ProxyOptions): Promise<RunningProxy> {
         },
         drain,
         mainSessionId: () => state.resumableMainSession,
+        creditRefused: () => state.creditSession?.refused === true,
         setHostPid: (pid) => { state.hostPid = pid; },
         hostToken: state.hostToken,
       });
@@ -2014,8 +2019,11 @@ async function handleNoticeHook(
       noteMainSessionStart(state, parsed.source, parsed.session_id);
       // Only ccc's own Claude Code moves the host session: a teammate process loads
       // the same plugin and posts its own session starts here.
-      if (isHostPid(state, req.headers[CLAUDE_PID_HEADER]) &&
-          typeof parsed.session_id === "string" && parsed.session_id) {
+      const host = isHostPid(state, req.headers[CLAUDE_PID_HEADER]);
+      if ((host || !state.hostSession) && state.creditSession?.id !== parsed.session_id) {
+        state.creditSession = undefined;
+      }
+      if (host && typeof parsed.session_id === "string" && parsed.session_id) {
         state.hostSession = parsed.session_id;
       }
       // Claude Code's compaction dropped any MemTree notice from the transcript.
@@ -2110,7 +2118,9 @@ async function handleNoticeHook(
       state.promptAccounting.add(parsed.session_id, parsed.prompt_id, parsed.prompt);
       recordMainPromptNotice(state, parsed.prompt_id, parsed.prompt);
     }
-    const line = parsed.agent_id === undefined ? promptSubmitLine(state) : undefined;
+    const line = parsed.agent_id === undefined
+      ? joinNoticeLines(creditPromptLine(state, parsed.session_id), promptSubmitLine(state))
+      : undefined;
     const context = parsed.agent_id === undefined
       ? state.modelNotices.next(parsed.session_id, currentModelNotice(state))
       : undefined;
@@ -2435,6 +2445,14 @@ async function handleMessages(
   // Before anything reads the size sample: replace an unknown or stale
   // estimate with an exact count where it would decide the outcome.
   const requestSessionKey = requestSessionId(req);
+  const creditSessionId = requestSessionKey ?? state.hostSession;
+  let creditSession: ProxyState["creditSession"];
+  if (isMainRequest && !notConversation && (!state.hostSession || state.hostSession === creditSessionId)) {
+    if (!state.creditSession || state.creditSession.id !== creditSessionId) {
+      state.creditSession = { id: creditSessionId, refused: false };
+    }
+    creditSession = state.creditSession;
+  }
   const countSession = createCountTokensSession({
     upstream, headers: forwardableRequestHeaders(req), requestUrl: req.url,
     signal: state.shutdownSignal,
@@ -2523,6 +2541,7 @@ async function handleMessages(
   const noticePromptId = state.mainPromptId;
   const noticePromptGeneration = state.mainPromptGeneration;
   requestSendPolicies.set(req, {
+    creditSession,
     original: rawBody,
     failedRebuild: false,
     allowed: new WeakSet<Buffer>(),
@@ -3727,6 +3746,16 @@ function resumePaymentNotice(
   state.paymentNotice.markShown();
   state.diagnostics?.record("paused_notice", { trigger: "resume" });
   return state.notices.warningText(paymentNoticeText(detail));
+}
+
+/** Show the advice to the user once, without consuming the exit reminder. */
+function creditPromptLine(state: ProxyState, sessionId: string | undefined): string | undefined {
+  const session = state.creditSession;
+  if (!session?.refused || session.promptShown || (session.id && session.id !== sessionId)) {
+    return undefined;
+  }
+  session.promptShown = true;
+  return creditNoticeText(false);
 }
 
 /** ProxyOptions.promptSubmitNotice's line for this prompt; never throws. */
@@ -8204,6 +8233,7 @@ const selectedCandidates = new WeakMap<MessagesRecord, RequestCandidate>();
 const candidateSizeOwners = new WeakMap<RequestCandidate, SizeHolder | SizeSlot>();
 
 const requestSendPolicies = new WeakMap<http.IncomingMessage, {
+  creditSession?: ProxyState["creditSession"];
   original: Buffer; failedRebuild: boolean; allowed: WeakSet<Buffer>;
   sizing: RequestSizing;
   fitsNative: (body: Buffer) => Promise<boolean>;
@@ -8392,7 +8422,18 @@ function forwardAccepted(
         let sawFirstByte = false;
         let sawMessageStop = false;
         let observerFailed = false;
+        // Claude Code uses the original wording to classify errors and decide retries.
+        // Only inspect the copies already decoded for usage and protocol tracking.
+        const observeError = (body: Buffer | { error?: unknown }) => {
+          const session = policy?.creditSession;
+          if (!session) return;
+          const code = upstreamErrorCode(body);
+          if (!code) return;
+          session.refused = true;
+          if (rec) rec.upstreamError = code;
+        };
         const observeSseEvent = (data: any) => {
+          if (data?.type === "error" && upstreamRes.statusCode === 200) observeError(data);
           if (rec) {
             mergeUsageFromSseEvent(data, rec);
             if (
@@ -8611,11 +8652,10 @@ function forwardAccepted(
               Buffer.concat(observedChunks),
               contentEncoding
             );
-            if (rec && observed && !isSse) {
-              mergeUsageFromJsonBody(observed, rec);
-              if ((upstreamRes.statusCode ?? 0) >= 400) {
-                rec.upstreamError = upstreamErrorCode(observed);
-              }
+            if (observed && !isSse) {
+              if (rec) mergeUsageFromJsonBody(observed, rec);
+              const status = upstreamRes.statusCode ?? 0;
+              if (status >= 400 && status < 500) observeError(observed);
             }
           }
           if (isSse) {
@@ -8995,7 +9035,7 @@ function createObservationDecoder(encoding: string): Transform | null {
   return null;
 }
 
-/** Decode a response copy for diagnostics without ever touching forwarded bytes. */
+/** Decode a response copy for diagnostics and credit refusal advice. */
 function decodeForObservation(body: Buffer, encoding: string): Buffer | null {
   try {
     if (!encoding || encoding === "identity") return body;
@@ -9003,7 +9043,7 @@ function decodeForObservation(body: Buffer, encoding: string): Buffer | null {
     if (encoding === "br") return brotliDecompressSync(body);
     if (encoding === "deflate") return inflateSync(body);
   } catch {
-    // Diagnostics only. Unknown/corrupt encodings do not affect proxying.
+    // Unknown or corrupt encodings pass through unchanged.
   }
   return null;
 }
