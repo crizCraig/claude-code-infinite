@@ -603,7 +603,7 @@ export interface MemtreeRecord {
 export interface NoticeRecord {
     kind: "notice";
     event: "claimed";
-    via: "MessageDisplay" | "Stop";
+    via: "MessageDisplay" | "Stop" | "StopFailure";
 }
 export type RequestRecord = MessagesRecord | MemtreeRecord | NoticeRecord | ThreadRefusedRecord;
 /** Structural logging seam retained for embedders and focused tests. */

@@ -727,7 +727,9 @@ or run `/login` and choose "Claude account with subscription". Check for an appr
 `ANTHROPIC_API_KEY`, an `ANTHROPIC_AUTH_TOKEN`, or an `apiKeyHelper` setting. These can
 override your subscription. Unset the variable or remove the helper to use your plan.
 
-`ccc` shows credit advice on the next prompt and at exit. Print runs get it on stderr.
+`ccc` shows advice when the request fails and again at exit. Claude Code displays it in
+the session status line because some versions ignore failure hook messages. An explicit
+`--settings` or a project status line takes precedence. Print runs get advice on stderr.
 
 ### "MemTree couldn't …" / a refused turn
 

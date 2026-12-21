@@ -236,3 +236,30 @@ test("only explicit free or no-subscription values confirm an unpaid Claude logi
     assert.equal(status.plan, type === "new_free_trial" || type === null ? "unknown" : "free");
   }
 });
+
+test("billing notices require positive evidence for Console OAuth and managed keys", async () => {
+  const { signInNotice } = await import("../dist/sign-in-notice.js");
+  const oauth = { loggedIn: true, authMethod: "oauth_token", apiProvider: "firstParty" };
+  const profile = "Profile: credentials-file · user_oauth · profile default";
+  const key = { ...oauth, authMethod: "api_key", apiKeySource: "/login managed key" };
+  for (const [json, text, billing, code = 0] of [
+    [oauth, "Auth token: CLAUDE_CODE_OAUTH_TOKEN", false],
+    [oauth, "Auth token: unknown", false],
+    [oauth, "Profile: credentials-file · unknown · profile user_oauth", false],
+    [oauth, profile, false, 1],
+    [key, "", true],
+    [oauth, profile, true],
+  ]) {
+    const script = join(mkdtempSync(join(tmpdir(), "ccc-console-")), "fixture.mjs");
+    writeFileSync(script, `
+      const text = process.argv.slice(2).join(" ") === "auth status --text";
+      console.log(text ? ${JSON.stringify(text)} : ${JSON.stringify(JSON.stringify(json))});
+      process.exitCode = text ? ${code} : 0;
+    `);
+    const probe = await probeClaudeAuthStatus(process.execPath, { leadingArgs: [script], env: {} });
+    assert.equal(probe.status.console, billing, text);
+    const notice = signInNotice({ probe, fallback: {}, creditRefused: false, color: false });
+    if (billing) assert.match(notice.lines.join(" "), /Console account.*per token/);
+    else assert.equal(notice, undefined);
+  }
+});

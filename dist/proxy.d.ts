@@ -261,6 +261,8 @@ export interface ProxyOptions {
      * e.g. a rate limit Anthropic answered with (rate-limit.ts). Called once per prompt.
      */
     promptSubmitNotice?: () => string | undefined;
+    /** Main turn refusal advice, after Stop or StopFailure. */
+    stopNotice?: (event: "Stop" | "StopFailure") => Promise<string | undefined>;
     /**
      * Opens `/memtree-view`'s link in the user's browser (open-url.ts). The CLI
      * passes it only for interactive local sessions (not `-p`, SSH or CI);
@@ -403,6 +405,8 @@ interface ProxyState {
     sessionStartNotice?: () => string | undefined;
     /** ProxyOptions.promptSubmitNotice. */
     promptSubmitNotice?: () => string | undefined;
+    /** Main turn refusal advice, after Stop or StopFailure. */
+    stopNotice?: (event: "Stop" | "StopFailure") => Promise<string | undefined>;
     /** ProxyOptions.openUrl. */
     openUrl?: UrlOpener;
     /** ProxyOptions.projectTrees. */

@@ -12165,3 +12165,20 @@ test("MemTree tool reads carry the tool and session on to the server; malformed 
     memtreeSrv.close();
   }
 });
+
+test("StopFailure carries only main-turn advice and never indexes a missing answer", async t => {
+  const memtree = new MemtreeClient({ baseUrl: "http://127.0.0.1:9", apiKey: "fixture" });
+  let indexes = 0;
+  let calls = 0;
+  memtree.scheduleFinalIndex = () => { indexes++; };
+  const proxy = await startProxy({ memtree, stopNotice: async () => "advice " + ++calls });
+  t.after(() => proxy.close());
+  await armMainTurn(proxy, "hi");
+  const stop = { hook_event_name: "StopFailure", prompt_id: "prompt-main" };
+  assert.equal((await postHook(proxy, { ...stop, agent_id: "agent-1" })).status, 204);
+  assert.equal((await postHook(proxy, { ...stop, prompt_id: "stale" })).status, 204);
+  assert.deepEqual((await postHook(proxy, stop)).body, { systemMessage: "advice 1" });
+  assert.equal(indexes, 0);
+  assert.deepEqual((await postHook(proxy, { hook_event_name: "Stop" })).body,
+    { systemMessage: "advice 2" });
+});

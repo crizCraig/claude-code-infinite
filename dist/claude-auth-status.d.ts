@@ -5,7 +5,8 @@
  * Linux and Windows), which env key or setting wins, and that nobody is signed
  * in at all, which the files cannot tell apart from "can't tell".
  *
- * Only four fields are read: loggedIn, authMethod, apiProvider and
+ * For ambiguous OAuth, --text can also identify a Console profile.
+ * JSON fields read: loggedIn, authMethod, apiProvider and
  * subscriptionType (plus apiKeySource's name). The email, organization and
  * every other field are never parsed out or kept.
  */

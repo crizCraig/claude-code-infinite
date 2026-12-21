@@ -267,7 +267,7 @@ export interface MessageDisplayHookInput {
 }
 
 export interface StopHookInput {
-  hook_event_name: "Stop";
+  hook_event_name: "Stop" | "StopFailure";
   session_id: string;
   stop_hook_active?: boolean;
   prompt_id?: string;
@@ -784,7 +784,7 @@ export function parseNoticeHookInput(value: unknown): NoticeHookInput | null {
     return input as unknown as MessageDisplayHookInput;
   }
 
-  if (input.hook_event_name === "Stop") {
+  if (input.hook_event_name === "Stop" || input.hook_event_name === "StopFailure") {
     if (
       input.stop_hook_active !== undefined &&
       typeof input.stop_hook_active !== "boolean"
@@ -896,6 +896,7 @@ export function createSessionNoticePlugin(
   const compactHook = { type: "http", url: `${url.origin}${PRECOMPACT_HOOK_PATH}`, timeout: 5 };
   const hooks: Record<string, unknown> = {
     Stop: [{ hooks: [hook] }],
+    StopFailure: [{ hooks: [hook] }],
     UserPromptSubmit: [{ hooks: [hook] }],
     SubagentStart: [{ hooks: [hook] }],
     SubagentStop: [{ hooks: [hook] }],
@@ -1116,4 +1117,43 @@ export function supportsMessageDisplay(versionOutput: string): boolean {
     if (current[i] !== minimum[i]) return current[i] > minimum[i];
   }
   return true;
+}
+
+/**
+ * Claude Code 2.1.353 fires StopFailure but discards its output. It refreshes
+ * the status line after the error, so also put the advice there. Use only
+ * session files, never promote project commands to trusted --settings, and
+ * leave an explicit --settings alone (Claude uses only the last one).
+ */
+export function planStatusLine(dir: string, settings: string): {
+  file: string; show: (line?: string) => void;
+} | undefined {
+  try {
+    for (const name of ["settings.json", "settings.local.json"]) {
+      const project = path.join(process.cwd(), ".claude", name);
+      if (fs.existsSync(project) && JSON.parse(fs.readFileSync(project, "utf8")).statusLine) {
+        return undefined;
+      }
+    }
+    const current = fs.existsSync(settings)
+      ? JSON.parse(fs.readFileSync(settings, "utf8")).statusLine : undefined;
+    if (current !== undefined && (current?.type !== "command" || typeof current.command !== "string")) {
+      return undefined;
+    }
+    const advice = path.join(dir, "plan-advice");
+    const file = path.join(dir, "plan-settings.json");
+    const quoted = singleQuoteForShell(advice);
+    // Leave stdin intact for the user's original status command.
+    const command = `if [ -s ${quoted} ]; then\n` +
+      `  while IFS= read -r line; do printf '%s\\n' "$line"; done < ${quoted}\nfi\n` +
+      (current?.command ?? "");
+    const statusLine = { ...current, type: "command", command };
+    fs.writeFileSync(file, JSON.stringify({ statusLine }), { mode: 0o600 });
+    return { file, show(line) {
+      try {
+        if (!line) fs.rmSync(advice, { force: true });
+        else fs.writeFileSync(advice, line + "\n", { mode: 0o600 });
+      } catch { /* The stop hook and exit notice still work. */ }
+    } };
+  } catch { return undefined; }
 }

@@ -1,7 +1,7 @@
 /** User-facing plan help for one interactive Claude Code process. */
 import { statSync, watchFile, unwatchFile } from "node:fs";
-import { apiKeyOverride, claudeSubscriptionLogin, creditNoticeText, fileLoginFingerprint, loginFiles, } from "./claude-auth.js";
-import { creditAdviceApplies, needsPlanWarning } from "./claude-plan-warning.js";
+import { apiKeyOverride, claudePlanFromConfig, claudeSubscriptionLogin, creditNoticeText, fileLoginFingerprint, loginFiles, } from "./claude-auth.js";
+import { creditAdviceApplies, needsPlanWarning, PAID_PLANS } from "./claude-plan-warning.js";
 import { signInNotice } from "./sign-in-notice.js";
 export class SessionPlanHelp {
     initial;
@@ -13,6 +13,8 @@ export class SessionPlanHelp {
     warned = false;
     refused;
     delivered = false;
+    pending;
+    refusalAuth;
     closed = false;
     revision = 0;
     fingerprint;
@@ -42,18 +44,35 @@ export class SessionPlanHelp {
                 unwatchFile(file, changed);
         };
     }
-    /** Only SessionStart and UserPromptSubmit consume notices. Ink owns the terminal. */
+    /** Never consume a sign-in notice at the end of a turn. */
+    async stopLine(consume = true) {
+        if (!this.refused)
+            return undefined;
+        this.refresh();
+        if (this.pending)
+            await this.pending;
+        return this.refused ? this.takeAdvice(consume) : undefined;
+    }
+    takeAdvice(consume = true) {
+        if (this.delivered || this.pending)
+            return undefined;
+        this.delivered = consume;
+        return this.advice();
+    }
+    advice() {
+        return this.refused === "no_plan"
+            ? "Use Claude Pro or Max (/login), or an Anthropic API key with credit (billed per token)."
+            : creditNoticeText(false, this.source());
+    }
+    /** SessionStart and UserPromptSubmit also cover versions without a stop hook. */
     line() {
         this.refresh();
         const first = !this.started;
         this.started = true;
         if (this.refused) {
             if (this.delivered)
-                return undefined;
-            this.delivered = true;
-            return this.refused === "no_plan"
-                ? "Use Claude Pro or Max (/login), or an Anthropic API key with credit (billed per token)."
-                : creditNoticeText(false, this.source());
+                this.options.statusAdvice?.();
+            return this.takeAdvice();
         }
         if (this.warned || this.skipped)
             return undefined;
@@ -80,9 +99,14 @@ export class SessionPlanHelp {
     /** A new keychain credential can have exactly the same auth type and tier. */
     requestAuth(auth, fingerprint, record) {
         this.refresh();
+        // Before the first bearer there is no request fingerprint to compare. A
+        // keychain-only switch can leave a startup paid tier looking current.
+        const status = this.probe.status;
         const changed = this.requestFingerprint !== undefined
             ? fingerprint !== this.requestFingerprint
-            : this.probe.status && auth && auth !== "unknown" && auth !== this.probe.status.auth;
+            : status && auth && auth !== "unknown" &&
+                (auth !== status.auth && !(auth === "subscription" && status.console) ||
+                    auth === "subscription" && PAID_PLANS.includes(status.plan));
         if (changed)
             void this.recheck();
         this.requestFingerprint = fingerprint;
@@ -101,26 +125,27 @@ export class SessionPlanHelp {
             return;
         const revision = ++this.revision;
         this.warned = this.delivered = false;
-        this.refused = undefined;
+        this.clearAdvice();
+        this.initial = { auth: "unknown", plan: claudePlanFromConfig(this.options),
+            subscriptionLogin: claudeSubscriptionLogin(this.options) };
         this.requestFingerprint = undefined;
         this.probe = { result: "skipped", ms: 0 };
         this.reportStatus();
         if (this.skipped)
             return;
-        const probe = await this.check();
+        this.pending = this.check();
+        const probe = await this.pending;
         if (this.closed || revision !== this.revision)
             return;
+        this.pending = undefined;
         this.probe = probe;
-        this.initial = { auth: "unknown", plan: "unknown",
-            subscriptionLogin: claudeSubscriptionLogin(this.options) };
-        if (!creditAdviceApplies(probe.status?.auth, probe.status?.plan ?? "unknown")) {
-            this.refused = undefined;
-        }
         this.reportStatus();
+        if (this.refused)
+            this.publishAdvice();
     }
     reportStatus() {
         const { auth = "unknown", plan = "unknown" } = this.probe.status ?? {};
-        this.report({ auth, plan });
+        this.report({ auth, plan: plan === "unknown" ? this.initial.plan : plan });
     }
     refresh(force = false) {
         const stamps = loginFiles(this.options).map(file => {
@@ -142,20 +167,49 @@ export class SessionPlanHelp {
     }
     answered() {
         this.warned = true;
+        this.clearAdvice();
+    }
+    clearAdvice() {
+        if (this.refused)
+            this.options.statusAdvice?.();
         this.refused = undefined;
     }
     refusal(code, auth) {
         this.refresh();
-        if (!creditAdviceApplies(auth, this.probe.status?.plan ?? "unknown"))
+        if (PAID_PLANS.includes(this.initial.plan))
             return;
         this.refused = code;
+        this.refusalAuth = auth;
+        if (!this.pending)
+            this.publishAdvice();
+    }
+    publishAdvice() {
+        if (!creditAdviceApplies(this.refusalAuth, this.probe.status?.plan ?? "unknown")) {
+            this.clearAdvice();
+            return;
+        }
+        if (this.refused === "credit_balance_too_low")
+            this.options.onCreditRefused?.();
+        if (!this.delivered)
+            this.options.statusAdvice?.(this.statusText());
+    }
+    /** Claude Code truncates each status row to the terminal width. */
+    statusText() {
+        if (this.refused === "no_plan")
+            return "Use Claude Pro or Max (/login), or an API key with credit.";
+        const line = "Add API credit, or sign in with Claude Pro or Max (/login).";
+        const source = this.source();
+        if (!source)
+            return line;
+        const hint = source === "apiKeyHelper" ? "Remove apiKeyHelper from settings.json" : `Unset ${source}`;
+        return line + "\n" + hint + " to use your plan.";
     }
     source() {
         const override = apiKeyOverride({ ...this.options, interactive: true });
         return override?.asks ? undefined : override?.source ?? this.probe.status?.keySource;
     }
     exitLine(color) {
-        if (!this.refused)
+        if (!this.refused || this.pending)
             return undefined;
         this.refresh(true);
         return this.refused === "credit_balance_too_low" ? creditNoticeText(color, this.source()) : undefined;

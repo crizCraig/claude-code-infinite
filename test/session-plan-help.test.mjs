@@ -172,3 +172,78 @@ test("a failed recheck cannot use a transient free plan or retain paid evidence"
   help.refusal("credit_balance_too_low", "subscription");
   assert.equal(help.line(), refusal);
 });
+
+test("paid config protects a subscription refusal through failed and setup-token probes", async () => {
+  for (const status of [{ result: "failed", ms: 1 }, probe("subscription")]) {
+    const { help, save, updates } = session(status, undefined, { auth: "subscription", plan: "max" });
+    help.refusal("credit_balance_too_low", "subscription");
+    assert.equal(help.line(), undefined);
+    assert.equal(help.exitLine(false), undefined);
+    save(".claude.json", { oauthAccount: { organizationType: "claude_max" } });
+    help.refusal("credit_balance_too_low", "subscription");
+    assert.equal(help.line(), undefined);
+    await tick();
+    assert.equal(updates.at(-1).plan, "max");
+    assert.equal(help.exitLine(false), undefined);
+  }
+});
+
+test("a first bearer after a keychain-only Max to free switch rechecks before advice", async () => {
+  let calls = 0;
+  const { help } = session(probe("subscription", "max"), async () => {
+    calls++;
+    return probe("subscription", "free");
+  });
+  help.requestAuth("subscription", "first");
+  help.refusal("credit_balance_too_low", "subscription");
+  await tick();
+  assert.equal(calls, 1);
+  assert.equal(help.line(), refusal);
+  assert.equal(help.exitLine(false), refusal);
+});
+
+test("MCP expiry changes neither repeat billing notices nor lose pending advice", async () => {
+  const { help, save } = session(probe("api_key"));
+  const expire = expiresAt => save(".credentials.json", { mcpOAuth: { example: { expiresAt } } });
+  assert.match(help.line(), /per token/);
+  expire(1);
+  help.line();
+  await tick();
+  assert.equal(help.line(), undefined);
+  help.refusal("credit_balance_too_low", "api_key");
+  expire(2);
+  assert.equal(help.line(), refusal);
+  assert.equal(help.exitLine(false), refusal);
+});
+
+test("the first stop preserves exit help and keeps the override hint readable at 80 columns", async () => {
+  const lines = [];
+  const { help } = session(probe("api_key"), undefined, empty, {
+    statusAdvice: line => lines.push(line), env: { ANTHROPIC_AUTH_TOKEN: "fixture" },
+    readFile: () => null,
+  });
+  help.refusal("credit_balance_too_low", "api_key");
+  assert.match(lines[0], /ANTHROPIC_AUTH_TOKEN/);
+  assert.ok(lines[0].split("\n").every(line => line.length <= 74));
+  assert.match(await help.stopLine(), /ANTHROPIC_AUTH_TOKEN/);
+  assert.equal(await help.stopLine(), undefined);
+  assert.match(help.exitLine(false), /Add API credit/);
+  help.answered();
+  assert.equal(lines.at(-1), undefined);
+  assert.equal(help.exitLine(false), undefined);
+});
+
+test("a fast refusal cannot outrun a paid first-request recheck", async () => {
+  let finish;
+  const lines = [];
+  const { help } = session(probe("subscription", "max"), () => new Promise(r => { finish = r; }),
+    empty, { statusAdvice: line => lines.push(line), onCreditRefused: () => lines.push("marker") });
+  help.requestAuth("subscription", "first");
+  help.refusal("credit_balance_too_low", "subscription");
+  const stop = help.stopLine();
+  assert.deepEqual(lines, []);
+  finish(probe("subscription", "max"));
+  assert.equal(await stop, undefined);
+  assert.equal(help.exitLine(false), undefined);
+  assert.ok(lines.every(line => line === undefined));
+});

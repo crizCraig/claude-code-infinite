@@ -107,7 +107,7 @@ export function signInNotice(input: SignInNoticeInput): SignInNotice | undefined
   if (!needsPlanWarning(status)) return undefined;
   // Until the interactive key question is answered it may be a subscription session.
   if (input.override?.asks) return undefined;
-  if (needsCreditReminder({ refused: input.creditRefused, plan })) {
+  if (needsCreditReminder({ refused: input.creditRefused, plan: input.fallback.plan })) {
     const text = creditReminderText(keySource ?? input.override?.source);
     return notice("credit_reminder", [yellow(text, input.color)]);
   }

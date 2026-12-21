@@ -280,12 +280,9 @@ export class DiagnosticsRequestSink {
     }
     observeMessageErrors(rec, fields, current) {
         const status = rec.upstreamStatus;
-        // Claude Code's own side requests (the security monitor) don't speak for its turns.
-        if (typeof status === "number" && status >= 200 && status < 300 &&
-            rec.turnType !== "side-request") {
-            if (current)
-                this.onUpstreamOk?.();
-        }
+        // Other lanes and responses from before /login cannot change the main login's advice.
+        const mainLogin = current && !rec.notConversation && rec.turnType !== "side-request" &&
+            (rec.routeLane === undefined || rec.routeLane === "main");
         if (typeof status === "number" && status >= 400) {
             this.diagnostics.recordLimited(`upstream:${status}`, "upstream_error", fields);
         }
@@ -294,16 +291,18 @@ export class DiagnosticsRequestSink {
             this.diagnostics.recordLimited(`rate_limit:${kind}`, "rate_limit", { kind, status: limitStatus });
         }
         const answered = typeof status === "number" && status >= 200 && status < 300;
+        if (mainLogin && answered)
+            this.onUpstreamOk?.();
         if ((rec.rateLimit || answered) && mainTurn(rec)) {
             this.onMainTurnAnswer?.(rec.rateLimit ?? null, Date.now() - (rec.totalMs ?? 0));
         }
-        if (current && rec.upstreamError && rec.turnType !== "side-request" && rec.routeLane !== "agent") {
+        if (mainLogin && rec.upstreamError) {
             this.onPlanRefusal?.(rec.claudeAuth, rec.upstreamError);
         }
         if (rec.upstreamError === CREDIT_BALANCE_TOO_LOW) {
             this.diagnostics.recordLimited("credit", "error", { code: CREDIT_BALANCE_TOO_LOW });
             // An API key's refusal; a subscription token's header (extra usage spent) stays one.
-            if (current && (rec.claudeAuth === undefined || rec.claudeAuth === "unknown")) {
+            if (mainLogin && (rec.claudeAuth === undefined || rec.claudeAuth === "unknown")) {
                 this.onClaudeAuth?.("api_key");
             }
         }

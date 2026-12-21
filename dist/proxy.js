@@ -377,6 +377,7 @@ export function startProxy(opts) {
         usageUrl: opts.memtree.usageDashboardUrl,
         sessionStartNotice: opts.sessionStartNotice,
         promptSubmitNotice: opts.promptSubmitNotice,
+        stopNotice: opts.stopNotice,
         openUrl: opts.openUrl,
         projectTrees: opts.projectTrees,
         subagentHint: opts.subagentHint,
@@ -1220,7 +1221,8 @@ onlyEvent) {
         res.end();
         return;
     }
-    const stopMatchesMainPrompt = parsed.hook_event_name === "Stop" &&
+    const stopping = parsed.hook_event_name === "Stop" || parsed.hook_event_name === "StopFailure";
+    const stopMatchesMainPrompt = stopping &&
         parsed.agent_id === undefined &&
         (state.mainPromptId === undefined ||
             parsed.prompt_id === undefined ||
@@ -1234,11 +1236,12 @@ onlyEvent) {
             return rendered !== undefined && (rendered === url || rendered === state.stableSessionLinks.get(parsed.session_id)?.url);
         };
     }
-    const output = parsed.hook_event_name === "Stop" && !stopMatchesMainPrompt
+    let output = stopping && !stopMatchesMainPrompt
         ? null
         : state.notices.claim(parsed, statusLineShows);
     if (stopMatchesMainPrompt) {
-        onMainStop?.(typeof parsed.session_id === "string" ? parsed.session_id : undefined);
+        if (parsed.hook_event_name === "Stop")
+            onMainStop?.(parsed.session_id);
         state.mainNoticePending = false;
         state.mainPromptId = undefined;
         state.mainPromptText = undefined;
@@ -1246,14 +1249,18 @@ onlyEvent) {
         // delivery callback could enqueue a notice after Stop returned.
         state.mainPromptGeneration++;
         // Subagent lifetimes are independent; only their own stop events retire them.
+        const advice = await state.stopNotice?.(parsed.hook_event_name);
+        if (advice) {
+            const existing = output && "systemMessage" in output ? output.systemMessage : undefined;
+            output = { systemMessage: existing ? existing + "\n" + advice : advice };
+        }
     }
     if (!output) {
         res.writeHead(204);
         res.end();
         return;
     }
-    if (parsed.hook_event_name === "MessageDisplay" ||
-        parsed.hook_event_name === "Stop") {
+    if (parsed.hook_event_name === "MessageDisplay" || stopping) {
         try {
             reqlog?.log({
                 kind: "notice",
@@ -1464,17 +1471,17 @@ async function handleMessages(req, res, opts, upstream, state) {
     const { lane: requestRouteLane, key: requestRouteKey } = routeIdentity(req, isAwaySummary);
     const isSubagentRequest = requestRouteLane === "agent";
     const isMainRequest = requestRouteLane === "main";
-    if (isMainRequest && opts.observeLogin) {
-        const credential = req.headers["x-api-key"] ?? req.headers.authorization;
-        if (credential)
-            opts.observeLogin(rec, loginFingerprint(String(credential)));
-    }
     // A side request or a thread continuation carries a fragment, not the conversation:
     // it is forwarded as sent, with no compress, route, recovery or MemTree upload.
     // The away summary keeps its own lane and handling.
     const notConversation = isAwaySummary ? undefined : notSessionConversation(body, clientInfo);
     if (notConversation)
         rec.notConversation = notConversation;
+    if (isMainRequest && !notConversation && opts.observeLogin) {
+        const credential = req.headers["x-api-key"] ?? req.headers.authorization;
+        if (credential)
+            opts.observeLogin(rec, loginFingerprint(String(credential)));
+    }
     const requestSizeKey = laneSizeKey(req, requestRouteKey, body.model);
     const hold = indexHolds.get(rec);
     if (hold) {

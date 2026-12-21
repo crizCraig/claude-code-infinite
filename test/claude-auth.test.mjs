@@ -144,3 +144,18 @@ test("the tee: auth type and window from requests, the credit error as a code, c
   assert.equal(credit, 2, "ccc prints its line once itself; the tee reports each");
   assert.doesNotMatch(JSON.stringify(sent), /sk-ant|ada@example/);
 });
+
+test("only Claude's own subscriptionType provides paid evidence in the credentials file", () => {
+  const readFile = files({ [`${HOME}/.claude/.credentials.json`]: JSON.stringify({
+    mcpOAuth: { server: { subscriptionType: "free" } }, claudeAiOauth: { subscriptionType: "pro" },
+  }) });
+  assert.equal(claudePlanFromConfig({ env: {}, homedir: HOME, readFile }), "pro");
+});
+
+test("a paid credential remains evidence while the global file still says free", () => {
+  const readFile = files({
+    [`${HOME}/.claude.json`]: '{"oauthAccount":{"organizationType":"claude_free"}}',
+    [`${HOME}/.claude/.credentials.json`]: '{"claudeAiOauth":{"subscriptionType":"max"}}',
+  });
+  assert.equal(claudePlanFromConfig({ env: {}, homedir: HOME, readFile }), "max");
+});

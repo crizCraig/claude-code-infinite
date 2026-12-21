@@ -220,3 +220,18 @@ test("late replies after /login cannot change the detected auth or the current c
   sink.log({ ...request, upstreamStatus: 400, upstreamError: "credit_balance_too_low" });
   assert.deepEqual(calls, []);
 });
+
+test("only the same login's main lane can clear a main credit refusal", () => {
+  const diagnostics = { record() {}, recordLimited() {}, setContext() {} };
+  let refused = false;
+  const sink = new DiagnosticsRequestSink(undefined, diagnostics, () => { refused = true; },
+    undefined, () => { refused = false; }, undefined, undefined, rec => !rec.stale);
+  const main = { kind: "messages", turnType: "first-user", routeLane: "main", claudeAuth: "subscription" };
+  sink.log({ ...main, upstreamStatus: 400, upstreamError: "credit_balance_too_low" });
+  for (const other of [{ routeLane: "agent" }, { routeLane: "away" }, { notConversation: "side-request" }, { stale: true }]) {
+    sink.log({ ...main, ...other, upstreamStatus: 200 });
+    assert.equal(refused, true);
+  }
+  sink.log({ ...main, upstreamStatus: 200 });
+  assert.equal(refused, false);
+});

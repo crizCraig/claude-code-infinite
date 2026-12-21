@@ -132,7 +132,7 @@ export interface MessageDisplayHookInput {
     agent_id?: string;
 }
 export interface StopHookInput {
-    hook_event_name: "Stop";
+    hook_event_name: "Stop" | "StopFailure";
     session_id: string;
     stop_hook_active?: boolean;
     prompt_id?: string;
@@ -365,5 +365,15 @@ export declare function createSubagentHookPlugin(hookUrl: string, opts?: {
 }): SessionNoticePlugin;
 /** Return true only for known Claude versions that support MessageDisplay. */
 export declare function supportsMessageDisplay(versionOutput: string): boolean;
+/**
+ * Claude Code 2.1.353 fires StopFailure but discards its output. It refreshes
+ * the status line after the error, so also put the advice there. Use only
+ * session files, never promote project commands to trusted --settings, and
+ * leave an explicit --settings alone (Claude uses only the last one).
+ */
+export declare function planStatusLine(dir: string, settings: string): {
+    file: string;
+    show: (line?: string) => void;
+} | undefined;
 export {};
 //# sourceMappingURL=hooks.d.ts.map

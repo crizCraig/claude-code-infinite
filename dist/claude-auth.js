@@ -118,10 +118,12 @@ export function claudePlanFromConfig(opts = {}) {
     const dir = nonEmpty(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : null;
     const global = read(dir ? path.join(dir, ".claude.json") : path.join(home, ".claude.json"));
     const fromGlobal = planFrom(stringField(global, "organizationType"), stringField(global, "organizationRateLimitTier"));
-    if (fromGlobal !== "unknown")
+    if (fromGlobal !== "unknown" && fromGlobal !== "free")
         return fromGlobal;
     const credentials = read(path.join(dir ?? path.join(home, ".claude"), ".credentials.json"));
-    return planFrom(stringField(credentials, "subscriptionType"), undefined);
+    const type = loginJson(credentials)?.claudeAiOauth?.subscriptionType;
+    const fromCredentials = typeof type === "string" ? planFrom(type, undefined) : "unknown";
+    return fromCredentials === "unknown" ? fromGlobal : fromCredentials;
 }
 /** The sign-in type a request's auth headers show, or undefined when they show none. */
 export function claudeAuthFromHeaders(headers) {
@@ -178,23 +180,23 @@ export function loginFiles(opts) {
     return [globalConfigPath(env, opts.homedir), path.join(dir, ".credentials.json"),
         ...settingsFiles(dir, opts.cwd ?? process.cwd())];
 }
+function loginJson(text) {
+    try {
+        return text && JSON.parse(text.replace(/^\uFEFF/, ""));
+    }
+    catch {
+        return undefined;
+    }
+}
 /** Ignore unrelated writes to Claude Code's global config and settings. */
 export function fileLoginFingerprint(opts) {
     const read = opts.readFile ?? readTextOrNull;
     const [global, credentials, ...settings] = loginFiles(opts);
-    const json = (file) => {
-        const text = read(file);
-        try {
-            return text && JSON.parse(text.replace(/^\uFEFF/, ""));
-        }
-        catch {
-            return undefined;
-        }
-    };
+    const json = (file) => loginJson(read(file));
     const config = json(global);
     return loginFingerprint(JSON.stringify([
         config?.oauthAccount, config?.organizationType, config?.organizationRateLimitTier,
-        config?.primaryApiKey, config?.customApiKeyResponses, read(credentials),
+        config?.primaryApiKey, config?.customApiKeyResponses, json(credentials)?.claudeAiOauth,
         ...settings.map(file => json(file)?.apiKeyHelper),
     ]));
 }

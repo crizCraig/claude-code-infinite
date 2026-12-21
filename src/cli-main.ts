@@ -31,6 +31,7 @@ import { autoInstallStatusline } from "./statusline-auto.js";
 import { ClaudeTranscriptUsage } from "./transcript-usage.js";
 import {
   createSessionNoticePlugin,
+  planStatusLine,
   createSubagentHookPlugin,
   supportsMessageDisplay,
   terminalSupportsColor,
@@ -160,6 +161,7 @@ import {
 import {
   CreditRefusalMemory,
   creditAdviceApplies,
+  PAID_PLANS,
   isInfoOnlyRun,
   readSeenClaudeAuth,
   type PlanWarningInput,
@@ -409,9 +411,9 @@ async function showSignInNotice(
   // An env key the user rejected: the probe counts it, this session won't.
   probe = sessionProbe(probe, ctx.override);
   const status = probe.status;
-  ctx.claudeSignIn.plan = status?.plan ?? "unknown";
   if (status && status.auth !== "unknown") {
-    ctx.diagnostics.setContext({ claude_auth: status.auth, claude_plan: status.plan });
+    ctx.diagnostics.setContext({ claude_auth: status.auth,
+      claude_plan: status.plan === "unknown" ? ctx.claudeSignIn.plan : status.plan });
     ctx.tracker.started(status.auth);
   }
   if (!applies) return undefined;
@@ -731,7 +733,9 @@ async function main() {
   // request log, plus a few allowlisted numbers for diagnostics.
   // Print runs retain their stderr exit notice. Interactive ones get hook and exit notices.
   let planHelp: SessionPlanHelp | undefined;
+  let planStatus: ReturnType<typeof planStatusLine>;
   let creditTooLow = false;
+  let probe: AuthProbe | null = null;
   // Anthropic's 429/529 (rate-limit.ts): said on the next prompt and at exit, or
   // right away on stderr in a print run. Claude Code's own retries are untouched.
   const rateLimits = new RateLimitNotices();
@@ -750,8 +754,9 @@ async function main() {
   const signInTracker = new SignInTracker(getConfigDir(),
     (event) => diagnostics.record("sign_in_completed", { ...event }));
   const observedLog = new DiagnosticsRequestSink(reqlog, diagnostics, (auth, code) => {
-    planHelp?.refusal(code, auth);
-    if (code !== CREDIT_BALANCE_TOO_LOW || !creditAdviceApplies(auth, claudeSignIn.plan)) return;
+    if (planHelp) return planHelp.refusal(code, auth);
+    if (code !== CREDIT_BALANCE_TOO_LOW || PAID_PLANS.includes(claudeSignIn.plan) ||
+        !creditAdviceApplies(auth, probe?.status?.plan ?? "unknown")) return;
     creditTooLow = true;
     creditMemory.refused();
   }, (auth) => {
@@ -760,6 +765,7 @@ async function main() {
     claudeSignIn.seen = auth;
     signInTracker.requestAuth(auth);
   }, () => {
+    creditTooLow = false;
     creditMemory.answered();
     planHelp?.answered();
   }, (info, startedAt) => {
@@ -884,6 +890,9 @@ async function main() {
     // install) on a later SessionStart of this session, once.
     sessionStartNotice: sessionStartLines(autoUpdate, statuslineSessionLine,
       () => planHelp?.line()),
+    // When a custom session has no status renderer, retain the next-prompt
+    // fallback too. Some Claude versions ignore StopFailure output.
+    stopNotice: async event => planHelp?.stopLine(event === "Stop" || !!planStatus),
     promptSubmitNotice: interactiveUi
       ? () => joinPromptLines(planHelp?.line(), rateLimits.promptLine(),
         proxyModeChild ? httpsProxy?.promptLine() : undefined)
@@ -906,7 +915,7 @@ async function main() {
   // Only signed-out onboarding waits for Enter. Session hooks own billing notices
   // in the TUI. Print invocations get the same guidance on stderr.
   // After install skip the Enter prompt only. SessionPlanHelp still checks the login.
-  const probe = await authProbe;
+  probe = await authProbe;
   if (probe) await showSignInNotice(probe, signInNoticeApplies(found), {
     claudeSignIn, creditRefused: creditMemory.refusedAtStart, override: keyOverride,
     interactive: usePlanHooks, diagnostics, tracker: signInTracker,
@@ -916,11 +925,12 @@ async function main() {
       async () => sessionProbe(await probeClaudeAuthStatus(claude.command),
         apiKeyOverride({ interactive: true })),
       ({ auth, plan }) => {
-        claudeSignIn.plan = plan;
         diagnostics.setContext({ claude_auth: auth, claude_plan: plan });
       },
       {
         initialFingerprint, creditRefused: creditMemory.refusedAtStart,
+        onCreditRefused: () => creditMemory.refused(),
+        statusAdvice: line => planStatus?.show(line),
         onWarning: (auth, kind) => {
           if (kind === "key_override") return;
           signInTracker.warned();
@@ -979,6 +989,10 @@ async function main() {
       });
       // Global option must precede a user-supplied `--`, positional prompt, or
       // subcommand; --plugin-dir itself is repeatable, so existing dirs remain.
+      if (planHelp && probeAnswersForSession(claudeArgs)) {
+        planStatus = planStatusLine(noticePlugin.dir, statuslinePaths().settings);
+        if (planStatus) childArgs.unshift("--settings", planStatus.file);
+      }
       childArgs = withSessionNoticePluginArgs(childArgs, noticePlugin.dir);
     } catch (err) {
       const line = planHelp?.line();
