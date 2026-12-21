@@ -1,6 +1,4 @@
-// The "no Claude plan" line (claude-plan-warning.ts): shown before the first
-// prompt when Claude Code is on an API key or not signed in, never for a
-// subscription; the same advice when Anthropic answers credit_balance_too_low.
+// Confirmed sign-ins and the first credit refusal.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -16,49 +14,17 @@ import { claudeAuthFromConfig, creditNoticeText } from "../dist/claude-auth.js";
 import { Diagnostics, DiagnosticsRequestSink } from "../dist/diagnostics.js";
 import { sanitizeEvent } from "../dist/diagnostics-schema.js";
 
-test("credit_balance_too_low gets the plan advice, with the Console sign-in named", () => {
-  assert.match(creditNoticeText(false), /Pro or Max.*\/login.*Claude account with subscription/);
-  assert.match(creditNoticeText(false), /a Console sign-in, an API key/);
-  assert.match(creditNoticeText(false), /Your MemTree credit covers MemTree, not Claude itself/);
+test("credit_balance_too_low offers both ways to pay", () => {
+  assert.match(creditNoticeText(false), /Add API credit.*Pro or Max.*\/login/);
 });
 
-test("warns on an API key or no sign-in, unless a paid plan is recorded", () => {
-  for (const auth of ["api_key", "unknown"]) {
-    for (const plan of ["unknown", "free"]) {
-      assert.equal(needsPlanWarning({ auth, plan }), true, `${auth}/${plan}`);
-    }
-  }
-  // A free plan on record with a login on file may be stale (upgraded since): not warned.
-  assert.equal(needsPlanWarning({ auth: "subscription", plan: "free" }), false);
-  assert.equal(needsPlanWarning({ auth: "unknown", plan: "free", subscriptionLogin: true }), false);
-});
-
-test("never fires for a subscription", () => {
+test("only a confirmed free plan or API billing warrants a sign-in notice", () => {
+  assert.equal(needsPlanWarning({ auth: "subscription", plan: "free" }), true);
   for (const plan of ["pro", "max", "max_5x", "max_20x", "team", "enterprise", "unknown"]) {
-    assert.equal(needsPlanWarning({ auth: "subscription", plan }), false, plan);
-    // A paid plan on record wins over a stray key in the environment or no sign-in seen yet.
-    if (plan !== "unknown") {
-      assert.equal(needsPlanWarning({ auth: "api_key", plan }), false, `api_key/${plan}`);
-      assert.equal(needsPlanWarning({ auth: "unknown", plan }), false, `unknown/${plan}`);
-    }
+    assert.equal(needsPlanWarning({ auth: "subscription", plan, seen: "api_key" }), false, plan);
+    assert.equal(needsPlanWarning({ auth: "unknown", plan, seen: "api_key" }), false, plan);
+    assert.equal(needsPlanWarning({ auth: "api_key", plan }), plan === "unknown", plan);
   }
-  // What Claude Code last sent through ccc beats the config files' silence.
-  assert.equal(needsPlanWarning({ auth: "api_key", plan: "unknown", seen: "subscription" }), false);
-  assert.equal(needsPlanWarning({ auth: "unknown", plan: "free", seen: "subscription" }), false);
-  // A claude.ai login on file (oauthAccount, no Console key) with ANTHROPIC_API_KEY exported:
-  // Claude Code asks whether to use the key, so the login may well be what it uses.
-  assert.equal(needsPlanWarning({ auth: "api_key", plan: "unknown", subscriptionLogin: true }),
-    false);
-});
-
-test("a stale API-key sighting never outweighs a subscription on file", () => {
-  // Refused for credit, then `claude` → `/login` to Max outside ccc: the next ccc launch.
-  assert.equal(needsPlanWarning({ auth: "subscription", plan: "max", seen: "api_key" }), false);
-  assert.equal(needsPlanWarning({ auth: "api_key", plan: "pro", seen: "api_key" }), false);
-  assert.equal(needsPlanWarning({ auth: "subscription", plan: "unknown", seen: "api_key" }), false);
-  // Nothing on file but the key: still warned.
-  assert.equal(needsPlanWarning({ auth: "unknown", plan: "unknown", seen: "api_key" }), true);
-  assert.equal(needsPlanWarning({ auth: "api_key", plan: "free", seen: "api_key" }), true);
 });
 
 test("cloud providers are not Claude plans and are not warned", () => {
@@ -241,4 +207,16 @@ test("two sessions sharing the marker: each refusal writes it, each success remo
   a.refused(); // A is refused again after B removed the marker
   assert.equal(creditRefusedOnFile(dir), true);
   assert.equal(new CreditRefusalMemory(dir).refusedAtStart, true);
+});
+
+test("late replies after /login cannot change the detected auth or the current credit advice", () => {
+  const calls = [];
+  const report = () => calls.push("stale");
+  const diagnostics = { record() {}, recordLimited() {}, setContext() {} };
+  const sink = new DiagnosticsRequestSink(undefined, diagnostics, report, report, report,
+    undefined, undefined, () => false);
+  const request = { kind: "messages", turnType: "first-user", claudeAuth: "api_key" };
+  sink.log({ ...request, upstreamStatus: 200 });
+  sink.log({ ...request, upstreamStatus: 400, upstreamError: "credit_balance_too_low" });
+  assert.deepEqual(calls, []);
 });

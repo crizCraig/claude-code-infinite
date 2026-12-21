@@ -35,7 +35,7 @@ import {
   type DiagnosticsEvent,
   type DiagnosticsFields,
 } from "./diagnostics-schema.js";
-import type { RequestLogSink, RequestRecord } from "./reqlog.js";
+import type { MessagesRecord, RequestLogSink, RequestRecord } from "./reqlog.js";
 import { CREDIT_BALANCE_TOO_LOW, type ClaudeAuthType, type UpstreamErrorCode } from "./claude-auth.js";
 import type { RateLimitInfo } from "./rate-limit.js";
 
@@ -246,7 +246,8 @@ export class DiagnosticsRequestSink implements RequestLogSink {
     private readonly onMainTurnAnswer?:
       (rateLimit: RateLimitInfo | null, startedAt: number) => void,
     /** Milliseconds since this launch's sign-in warning (sign-in-notice.ts), if one was shown. */
-    private readonly sinceWarningMs?: () => number | undefined
+    private readonly sinceWarningMs?: () => number | undefined,
+    private readonly currentLogin?: (record: MessagesRecord) => boolean
   ) {}
 
   log(record: RequestRecord): void {
@@ -268,7 +269,9 @@ export class DiagnosticsRequestSink implements RequestLogSink {
     const ccVersion = threePartVersion(rec.client?.ccVersion);
     if (ccVersion) this.diagnostics.setContext({ cc_version: ccVersion });
     // The request's own auth header beats the startup guess from config.
-    if (rec.claudeAuth && rec.claudeAuth !== "unknown") {
+    // A late reply still counts for diagnostics, but may belong to the pre-/login account.
+    const current = this.currentLogin?.(rec) ?? true;
+    if (current && rec.claudeAuth && rec.claudeAuth !== "unknown") {
       this.diagnostics.setContext({ claude_auth: rec.claudeAuth });
       this.onClaudeAuth?.(rec.claudeAuth);
     }
@@ -296,17 +299,17 @@ export class DiagnosticsRequestSink implements RequestLogSink {
       this.firstAnswer = true;
       this.diagnostics.record("first_answer", fields);
     }
-    this.observeMessageErrors(rec, fields);
+    this.observeMessageErrors(rec, fields, current);
   }
 
   private observeMessageErrors(
-    rec: Extract<RequestRecord, { kind: "messages" }>, fields: Record<string, unknown>
+    rec: MessagesRecord, fields: Record<string, unknown>, current: boolean
   ): void {
     const status = rec.upstreamStatus;
     // Claude Code's own side requests (the security monitor) don't speak for its turns.
     if (typeof status === "number" && status >= 200 && status < 300 &&
         rec.turnType !== "side-request") {
-      this.onUpstreamOk?.();
+      if (current) this.onUpstreamOk?.();
     }
     if (typeof status === "number" && status >= 400) {
       this.diagnostics.recordLimited(`upstream:${status}`, "upstream_error", fields);
@@ -320,13 +323,13 @@ export class DiagnosticsRequestSink implements RequestLogSink {
     if ((rec.rateLimit || answered) && mainTurn(rec)) {
       this.onMainTurnAnswer?.(rec.rateLimit ?? null, Date.now() - (rec.totalMs ?? 0));
     }
-    if (rec.upstreamError && rec.turnType !== "side-request" && rec.routeLane !== "agent") {
+    if (current && rec.upstreamError && rec.turnType !== "side-request" && rec.routeLane !== "agent") {
       this.onPlanRefusal?.(rec.claudeAuth, rec.upstreamError);
     }
     if (rec.upstreamError === CREDIT_BALANCE_TOO_LOW) {
       this.diagnostics.recordLimited("credit", "error", { code: CREDIT_BALANCE_TOO_LOW });
       // An API key's refusal; a subscription token's header (extra usage spent) stays one.
-      if (rec.claudeAuth === undefined || rec.claudeAuth === "unknown") {
+      if (current && (rec.claudeAuth === undefined || rec.claudeAuth === "unknown")) {
         this.onClaudeAuth?.("api_key");
       }
     }

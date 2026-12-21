@@ -6,13 +6,14 @@
  *
  * No secret or account identifier is ever kept or sent. At startup the answer
  * comes from env variable names being set, settings keys being present and
- * `~/.claude.json` naming an `oauthAccount` (whose contents are not read out).
+ * `~/.claude.json` naming an `oauthAccount` (compared locally to detect changes).
  * Once Claude Code sends a request through the proxy, its auth header's shape
  * decides it: an OAuth token (`sk-ant-oat…`) is a subscription, an
  * `x-api-key` or `sk-ant-api…` bearer is an API key. Only that classification
  * leaves this module.
  */
 import * as fs from "node:fs";
+import { createHmac, randomBytes } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
 import { creditAdviceText } from "./claude-plan-warning.js";
@@ -166,26 +167,36 @@ export function creditNoticeText(color, source) {
 // ---------------------------------------------------------------------------
 // Config files
 // ---------------------------------------------------------------------------
-/** The two files Claude Code writes on login, including custom profiles. */
+/** Only compare within this process. Never write fingerprints to logs or diagnostics. */
+const comparisonKey = randomBytes(32);
+export function loginFingerprint(value) {
+    return createHmac("sha256", comparisonKey).update(value).digest("hex");
+}
 export function loginFiles(opts) {
     const env = opts.env ?? process.env;
-    return [globalConfigPath(env, opts.homedir),
-        path.join(claudeConfigDir(env, opts.homedir), ".credentials.json")];
+    const dir = claudeConfigDir(env, opts.homedir);
+    return [globalConfigPath(env, opts.homedir), path.join(dir, ".credentials.json"),
+        ...settingsFiles(dir, opts.cwd ?? process.cwd())];
 }
-/** Read just the two login files once each. No credentials survive this call. */
-export function loginFromFiles(opts) {
-    const [globalPath, credentialsPath] = loginFiles(opts);
+/** Ignore unrelated writes to Claude Code's global config and settings. */
+export function fileLoginFingerprint(opts) {
     const read = opts.readFile ?? readTextOrNull;
-    const global = read(globalPath);
-    const credentials = read(credentialsPath);
-    const readFile = (file) => file === globalPath ? global
-        : file === credentialsPath ? credentials : null;
-    const auth = authFromGlobalConfig(global);
-    return {
-        auth: auth === "unknown" && claudeSubscriptionLogin({ ...opts, readFile })
-            ? "subscription" : auth,
-        plan: claudePlanFromConfig({ ...opts, readFile }),
+    const [global, credentials, ...settings] = loginFiles(opts);
+    const json = (file) => {
+        const text = read(file);
+        try {
+            return text && JSON.parse(text.replace(/^\uFEFF/, ""));
+        }
+        catch {
+            return undefined;
+        }
     };
+    const config = json(global);
+    return loginFingerprint(JSON.stringify([
+        config?.oauthAccount, config?.organizationType, config?.organizationRateLimitTier,
+        config?.primaryApiKey, config?.customApiKeyResponses, read(credentials),
+        ...settings.map(file => json(file)?.apiKeyHelper),
+    ]));
 }
 function settingsFiles(configDir, cwd) {
     return [

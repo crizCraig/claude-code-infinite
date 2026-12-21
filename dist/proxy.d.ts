@@ -180,6 +180,8 @@ export interface ProxyOptions {
      * MemTree calls, and successful notice claims; omitted means no logging.
      */
     reqlog?: RequestLogSink;
+    /** In-memory comparison only. Never add a credential fingerprint to a log record. */
+    observeLogin?: (record: MessagesRecord, fingerprint: string) => void;
     /**
      * Where the MemTree page link is shown (default "turn"):
      * - "turn": `• MemTree · <url>` once at the end of a user turn (Stop), and

@@ -219,3 +219,20 @@ for (const how of ["exit", "SIGTERM"]) {
     rmSync(dir, { recursive: true, force: true });
   });
 }
+
+test("failed sign-in probes discard even plausible JSON, including Windows CRLF", async () => {
+  const text = "\uFEFF" + JSON.stringify({ ...CLAUDE_AI, subscriptionType: "free",
+    configDirectory: "C:\\Users\\Zoë 東京\\.claude" }) + "\r\n";
+  for (const code of [0, 1, 2]) {
+    const fake = fakeClaude(text, code);
+    const result = await probeClaudeAuthStatus(fake.command, { leadingArgs: fake.leadingArgs });
+    assert.equal(result.status?.plan, code === 0 ? "free" : undefined);
+  }
+});
+
+test("only explicit free or no-subscription values confirm an unpaid Claude login", () => {
+  for (const type of ["free", "claude_free", "none", "no_subscription", "new_free_trial", null]) {
+    const status = parseAuthStatus(JSON.stringify({ ...CLAUDE_AI, subscriptionType: type }));
+    assert.equal(status.plan, type === "new_free_trial" || type === null ? "unknown" : "free");
+  }
+});

@@ -1,23 +1,7 @@
 /**
- * The "no Claude plan" decision from config files, and the credit-refusal
- * advice. ccc runs the user's own Claude Code, so it only works well signed in
- * with a Claude Pro or Max plan; on an API key every token is billed by
- * Anthropic, and a key with no credit is refused outright
- * (credit_balance_too_low, the most common first-prompt failure). What is said
- * before Claude Code starts is sign-in-notice.ts's; this module is its
- * fallback when Claude Code cannot be asked (needsPlanWarning). When
- * ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY or an apiKeyHelper beats a Claude.ai
- * login on file, apiKeyOverrideText says so. SessionPlanHelp gives the first
- * interactive credit refusal inline advice. creditNoticeText is the exit fallback.
- *
- * A credit refusal is also remembered (CREDIT_REFUSED_FILE, a bare marker) until
- * Anthropic answers a request or a paid tier is on record, so the next launch
- * gives the same advice before the first prompt rather than after it fails.
- *
- * Which sign-in Claude Code really used is only known from its requests'
- * auth headers (claude-auth.ts claudeAuthFromHeaders). The last one seen is
- * kept as a type name in ccc's config directory so the next launch decides on
- * fact rather than on the config files' guess.
+ * Billing advice for confirmed logins and credit refusals. A bare refusal
+ * marker can explain a previous failure, but cannot establish who is signed
+ * in now. Only a successful status probe can trigger a sign-in warning.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -27,12 +11,8 @@ import * as path from "node:path";
  * OAuth token too) or is a Claude account without a paid plan, and that
  * balance is empty.
  */
-const CREDIT_ADVICE = "Claude Code is billing an Anthropic API account (a Console sign-in, an API key, or a " +
-    "Claude account without Pro or Max), and it has no credit left. Your MemTree credit covers " +
-    "MemTree, not Claude itself. To use Claude Pro or Max instead, run /login in Claude Code and " +
-    "choose \"Claude account with subscription\" (no plan yet? https://claude.ai/upgrade).";
-const CREDIT_TEXT = `Anthropic refused Claude Code's request: credit balance too low. ${CREDIT_ADVICE}`;
-const CREDIT_ENV_HINT = " If ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set, unset it too: it beats /login.";
+const CREDIT_TEXT = "Your Anthropic account has no credit for this request. Add API credit, " +
+    "or sign in with a Claude Pro or Max account (/login).";
 /** The file in ccc's config directory holding the last sign-in type Claude Code sent. */
 export const SEEN_AUTH_FILE = "claude-auth-seen";
 /** Present while Anthropic's last answer to Claude Code was a credit refusal. */
@@ -43,23 +23,9 @@ export const PAID_PLANS = [
     "pro", "max", "max_5x", "max_20x", "team", "enterprise",
 ];
 const SEEN_TYPES = ["subscription", "api_key"];
-const CLOUD_AUTH = ["bedrock", "vertex", "foundry"];
-/**
- * True when Claude Code is on an API key or not signed in, and nothing shows a
- * paid plan. Any sign of a subscription wins, a stale API-key sighting
- * included (the user may have run `/login` outside ccc since), so a subscriber
- * is never warned.
- */
-export function needsPlanWarning(input) {
-    const { auth, plan, seen } = input;
-    if (CLOUD_AUTH.includes(auth))
-        return false;
-    if (PAID_PLANS.includes(plan))
-        return false;
-    // Even a "free" plan on record: it may predate an upgrade.
-    if (auth === "subscription" || input.subscriptionLogin === true)
-        return false;
-    return seen !== "subscription";
+/** Only apply to a confirmed status, never to the config-file guess. */
+export function needsPlanWarning({ auth, plan }) {
+    return auth === "api_key" ? !PAID_PLANS.includes(plan) : auth === "subscription" && plan === "free";
 }
 const INFO_FLAGS = ["--version", "-v", "--help", "-h"];
 /** Claude Code subcommands that start no session (`setup-token` makes a subscription token). */
@@ -108,7 +74,7 @@ function creditSourceHint(source) {
     if (source) {
         return ` ${source} is set, and it beats /login: unset it (or run \`ccc\` without it).`;
     }
-    return CREDIT_ENV_HINT;
+    return "";
 }
 /** True when an earlier session was refused for credit and no paid tier is on record yet. */
 export function needsCreditReminder(input) {
@@ -179,10 +145,7 @@ export function creditRefusedOnFile(configDir) {
 }
 /** Before the first prompt: an earlier session's credit refusal and its advice (uncoloured). */
 export function creditReminderText(source) {
-    return `${CREDIT_REMINDER_LEAD}${creditAdviceBody(source)}`;
-}
-/** The credit advice after its "Anthropic refused…" sentence, with the source hint. */
-function creditAdviceBody(source) {
-    return `${CREDIT_ADVICE}${creditSourceHint(source)}`;
+    return `${CREDIT_REMINDER_LEAD}Add API credit, or sign in with a Claude Pro or Max account ` +
+        `(/login).${creditSourceHint(source)}`;
 }
 //# sourceMappingURL=claude-plan-warning.js.map

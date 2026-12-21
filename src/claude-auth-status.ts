@@ -98,12 +98,15 @@ export function probeClaudeAuthStatus(
       if (child) killTree(child);
     }, opts.timeoutMs ?? AUTH_PROBE_TIMEOUT_MS);
     if (!child) return finish("failed");
-    child.stdout?.on("data", (chunk: Buffer) => {
-      if (out.length < MAX_OUTPUT) out += chunk.toString("utf8");
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      if (out.length < MAX_OUTPUT) out += chunk;
     });
     child.on("error", () => finish("failed"));
-    child.on("close", () => {
+    child.on("close", (code) => {
       const status = parseAuthStatus(out, opts.env ?? process.env);
+      // Signed out has a documented exit of 1. Never trust a failed sign-in probe.
+      if (status && code !== 0 && !(code === 1 && status.auth === "none")) return finish("failed");
       finish(status ? "ok" : probeFailure(out), status);
     });
   });
@@ -205,7 +208,13 @@ function authFromMethod(
   method: string, subscriptionType: unknown
 ): { auth: ClaudeAuthType; plan: ClaudePlan } {
   const type = typeof subscriptionType === "string" ? subscriptionType : undefined;
-  if (method === "claude.ai") return { auth: "subscription", plan: planFrom(type, undefined) };
+  if (method === "claude.ai") {
+    if (type === "none" || type === "no_subscription") return { auth: "subscription", plan: "free" };
+    const plan = planFrom(type, undefined);
+    // A future tier containing "free" is not confirmation of a free login.
+    return { auth: "subscription", plan: plan === "free" && !/^(claude_)?free$/i.test(type ?? "")
+      ? "unknown" : plan };
+  }
   // setup-token, a host-provided token, a token file or a profile login: a Claude login.
   if (method === "oauth_token") return { auth: "subscription", plan: "unknown" };
   if (method === "api_key" || method === "api_key_helper") {

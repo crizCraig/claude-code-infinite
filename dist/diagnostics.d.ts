@@ -18,7 +18,7 @@
  * CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC.
  */
 import { type DiagnosticsErrorCode, type DiagnosticsEvent } from "./diagnostics-schema.js";
-import type { RequestLogSink, RequestRecord } from "./reqlog.js";
+import type { MessagesRecord, RequestLogSink, RequestRecord } from "./reqlog.js";
 import { type ClaudeAuthType, type UpstreamErrorCode } from "./claude-auth.js";
 import type { RateLimitInfo } from "./rate-limit.js";
 export declare const DIAGNOSTICS_PATH = "/v1/ccc/diagnostics";
@@ -113,6 +113,7 @@ export declare class DiagnosticsRequestSink implements RequestLogSink {
     private readonly onMainTurnAnswer?;
     /** Milliseconds since this launch's sign-in warning (sign-in-notice.ts), if one was shown. */
     private readonly sinceWarningMs?;
+    private readonly currentLogin?;
     private firstRequest;
     private firstTurn;
     private firstAnswer;
@@ -129,7 +130,7 @@ export declare class DiagnosticsRequestSink implements RequestLogSink {
      */
     onMainTurnAnswer?: ((rateLimit: RateLimitInfo | null, startedAt: number) => void) | undefined, 
     /** Milliseconds since this launch's sign-in warning (sign-in-notice.ts), if one was shown. */
-    sinceWarningMs?: (() => number | undefined) | undefined);
+    sinceWarningMs?: (() => number | undefined) | undefined, currentLogin?: ((record: MessagesRecord) => boolean) | undefined);
     log(record: RequestRecord): void;
     private observe;
     private observeMessages;

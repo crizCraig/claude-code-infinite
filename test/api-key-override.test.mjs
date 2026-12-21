@@ -105,14 +105,9 @@ test("credit balance too low: the plan advice for every sign-in type", () => {
 
 test("credit advice: Console sign-in, the plan login, and the env variable case", () => {
   const generic = creditNoticeText(false);
-  const lead =
-    "Anthropic refused Claude Code's request: credit balance too low. Claude Code is billing " +
-    "an Anthropic API account (a Console sign-in, an API key, or a Claude account without Pro " +
-    "or Max), and it has no credit left. Your MemTree credit covers MemTree, not Claude itself. " +
-    "To use Claude Pro or Max instead, run /login in Claude Code and choose \"Claude account " +
-    "with subscription\" (no plan yet? https://claude.ai/upgrade).";
-  assert.equal(generic, `${lead} If ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set, unset it ` +
-    "too: it beats /login.");
+  const lead = "Your Anthropic account has no credit for this request. Add API credit, " +
+    "or sign in with a Claude Pro or Max account (/login).";
+  assert.equal(generic, lead);
   assert.equal(creditNoticeText(false, "ANTHROPIC_API_KEY"),
     `${lead} ANTHROPIC_API_KEY is set, and it beats /login: unset it (or run \`ccc\` without it).`);
   assert.match(creditNoticeText(false, "apiKeyHelper"), /settings set an apiKeyHelper.*remove/);

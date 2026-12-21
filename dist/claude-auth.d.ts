@@ -6,7 +6,7 @@
  *
  * No secret or account identifier is ever kept or sent. At startup the answer
  * comes from env variable names being set, settings keys being present and
- * `~/.claude.json` naming an `oauthAccount` (whose contents are not read out).
+ * `~/.claude.json` naming an `oauthAccount` (compared locally to detect changes).
  * Once Claude Code sends a request through the proxy, its auth header's shape
  * decides it: an OAuth token (`sk-ant-oat…`) is a subscription, an
  * `x-api-key` or `sk-ant-api…` bearer is an API key. Only that classification
@@ -76,13 +76,10 @@ export declare function upstreamErrorCode(body: Buffer | string): UpstreamErrorC
  * sign-in: an Anthropic Console login sends an OAuth token just like a plan.
  */
 export declare function creditNoticeText(color: boolean, source?: ApiKeySource): string;
-/** The two files Claude Code writes on login, including custom profiles. */
+export declare function loginFingerprint(value: string): string;
 export declare function loginFiles(opts: ClaudeAuthOptions): string[];
-/** Read just the two login files once each. No credentials survive this call. */
-export declare function loginFromFiles(opts: ClaudeAuthOptions): {
-    auth: ClaudeAuthType;
-    plan: ClaudePlan;
-};
+/** Ignore unrelated writes to Claude Code's global config and settings. */
+export declare function fileLoginFingerprint(opts: ClaudeAuthOptions): string;
 /** "claude_max" + "default_claude_max_20x" → "max_20x"; "pro" → "pro". */
 export declare function planFrom(type: string | undefined, rateTier: string | undefined): ClaudePlan;
 //# sourceMappingURL=claude-auth.d.ts.map

@@ -186,7 +186,7 @@ import { conservativeBodyTokens } from "./token-estimate.js";
 import { bodyImages } from "./image-tokens.js";
 import { bodyShape, prefixDigest } from "./body-shape.js";
 import type { DiagnosticsRecorder } from "./diagnostics.js";
-import { claudeAuthFromHeaders, upstreamErrorCode } from "./claude-auth.js";
+import { claudeAuthFromHeaders, loginFingerprint, upstreamErrorCode } from "./claude-auth.js";
 import { rateLimitFromResponse } from "./rate-limit.js";
 import type { UrlOpener } from "./open-url.js";
 import {
@@ -354,6 +354,8 @@ export interface ProxyOptions {
    * MemTree calls, and successful notice claims; omitted means no logging.
    */
   reqlog?: RequestLogSink;
+  /** In-memory comparison only. Never add a credential fingerprint to a log record. */
+  observeLogin?: (record: MessagesRecord, fingerprint: string) => void;
   /**
    * Where the MemTree page link is shown (default "turn"):
    * - "turn": `• MemTree · <url>` once at the end of a user turn (Stop), and
@@ -2410,6 +2412,10 @@ async function handleMessages(
   );
   const isSubagentRequest = requestRouteLane === "agent";
   const isMainRequest = requestRouteLane === "main";
+  if (isMainRequest && opts.observeLogin) {
+    const credential = req.headers["x-api-key"] ?? req.headers.authorization;
+    if (credential) opts.observeLogin(rec, loginFingerprint(String(credential)));
+  }
   // A side request or a thread continuation carries a fragment, not the conversation:
   // it is forwarded as sent, with no compress, route, recovery or MemTree upload.
   // The away summary keeps its own lane and handling.

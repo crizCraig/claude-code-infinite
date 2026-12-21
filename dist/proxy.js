@@ -79,7 +79,7 @@ import { PROJECT_TREES_HOOK_SUFFIX, RESUME_GUIDANCE_HOOK_SUFFIX, SUBAGENT_RESULT
 import { conservativeBodyTokens } from "./token-estimate.js";
 import { bodyImages } from "./image-tokens.js";
 import { bodyShape, prefixDigest } from "./body-shape.js";
-import { claudeAuthFromHeaders, upstreamErrorCode } from "./claude-auth.js";
+import { claudeAuthFromHeaders, loginFingerprint, upstreamErrorCode } from "./claude-auth.js";
 import { rateLimitFromResponse } from "./rate-limit.js";
 import { requestThreadType, threadUnsupportedBody, ThreadRefusals, } from "./thread-backstop.js";
 import { approxTokensFromBytes, mergeUsageFromJsonBody, mergeUsageFromSseEvent, } from "./reqlog.js";
@@ -1464,6 +1464,11 @@ async function handleMessages(req, res, opts, upstream, state) {
     const { lane: requestRouteLane, key: requestRouteKey } = routeIdentity(req, isAwaySummary);
     const isSubagentRequest = requestRouteLane === "agent";
     const isMainRequest = requestRouteLane === "main";
+    if (isMainRequest && opts.observeLogin) {
+        const credential = req.headers["x-api-key"] ?? req.headers.authorization;
+        if (credential)
+            opts.observeLogin(rec, loginFingerprint(String(credential)));
+    }
     // A side request or a thread continuation carries a fragment, not the conversation:
     // it is forwarded as sent, with no compress, route, recovery or MemTree upload.
     // The away summary keeps its own lane and handling.

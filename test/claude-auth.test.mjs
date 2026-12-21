@@ -103,7 +103,7 @@ test("credit balance too low: recognised in Anthropic's error body, nothing else
   assert.equal(upstreamErrorCode(Buffer.from(body)), CREDIT_BALANCE_TOO_LOW);
   assert.equal(upstreamErrorCode('{"error":{"message":"prompt is too long"}}'), undefined);
   assert.equal(upstreamErrorCode("<html>"), undefined);
-  assert.match(creditNoticeText(false), /credit balance too low.*Pro or Max.*\/login/);
+  assert.match(creditNoticeText(false), /no credit for this request.*Add API credit.*Pro or Max.*\/login/);
   assert.doesNotMatch(creditNoticeText(false), /\n/);
 });
 

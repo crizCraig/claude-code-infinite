@@ -316,7 +316,7 @@ const NO_PLAN = /^Claude Code is signed in for API billing \(an Anthropic Consol
 
 test("ccc -p not signed in to a plan: the no-plan line on stderr, stdout still Claude's alone", { timeout: 30_000 }, async () => {
   const { code, stdout, stderr } = await runCcc(["-p", "hi"], {}, {
-    claudeJson: { primaryApiKey: "sk-ant-api03-x" },
+    authStatus: { loggedIn: true, authMethod: "api_key", apiKeySource: "/login managed key" },
   });
   assert.equal(code, 0, stderr);
   assert.match(stderr, NO_PLAN);
@@ -329,7 +329,7 @@ test("ccc -p, Claude Code says nobody is signed in: the sign-in message, no wait
     authStatus: { loggedIn: false, authMethod: "none", apiProvider: "firstParty" },
   });
   assert.equal(code, 0, stderr);
-  assert.match(stderr, /^Claude Code isn't signed in to a Claude plan yet\. ccc needs Claude Pro or Max\.$/m);
+  assert.match(stderr, /^Claude Code isn't signed in\. Use Claude Pro or Max, or an API key with credit\.$/m);
   assert.match(stderr, /^ {2}- Don't have one\? Get Pro at https:\/\/claude\.ai\/upgrade, then run \/login\.$/m);
   assert.match(stderr, /^Your MemTree credit covers MemTree, not Claude itself\.$/m);
   assert.doesNotMatch(stderr, /Press Enter/, "a print run never waits");
@@ -353,7 +353,7 @@ test("ccc -p on a Claude subscription: no no-plan line", { timeout: 30_000 }, as
   assert.doesNotMatch(stderr, /Pro or Max/);
 });
 
-test("ccc -p: the sign-in Claude Code last sent through ccc decides when the config is silent", { timeout: 30_000 }, async () => {
+test("ccc -p: a stale key sighting cannot substitute for a failed probe", { timeout: 30_000 }, async () => {
   const quiet = await runCcc(["-p", "hi"], {}, { seenAuth: "subscription" });
   assert.equal(quiet.code, 0, quiet.stderr);
   assert.doesNotMatch(quiet.stderr, /Pro or Max/);
@@ -362,7 +362,7 @@ test("ccc -p: the sign-in Claude Code last sent through ccc decides when the con
   });
   assert.doesNotMatch(max.stderr, /Pro or Max/, "a /login to Max since then wins");
   const key = await runCcc(["-p", "hi"], {}, { seenAuth: "api_key" });
-  assert.match(key.stderr, NO_PLAN);
+  assert.doesNotMatch(key.stderr, NO_PLAN);
 });
 
 /** A fake MemTree server that says the key is unpaid, on a free port. */
@@ -492,7 +492,24 @@ test("ccc --resume <id> forwards the existing session and uses absolute Windows 
   assert.equal(fs.readFileSync(transcript, "utf8"), '{"type":"user"}\n');
 });
 
-test("interactive login and refusal each show advice once before exit, without changing the 400",
+const renderLogin = `
+  const { join } = await import("node:path");
+  const dir = args[args.indexOf("--plugin-dir") + 1];
+  const configHooks = JSON.parse(fs.readFileSync(join(dir, "hooks", "hooks.json"), "utf8")).hooks;
+  async function render(event) {
+    const res = await fetch(configHooks.UserPromptSubmit[0].hooks[0].url, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hook_event_name: event, source: "startup",
+        session_id: "session-1", prompt: "hi" }),
+    });
+    const result = await res.text();
+    console.log(event, result ? JSON.parse(result).systemMessage : "");
+  }
+  await render("SessionStart");
+  await render("UserPromptSubmit");
+`;
+
+test("interactive login and refusal survive redraw via hooks and exit without changing the 400",
   { timeout: 30_000 }, async t => {
     const message = "Your credit balance is too low to access the Anthropic API.";
     const server = http.createServer((req, res) => {
@@ -506,25 +523,7 @@ test("interactive login and refusal each show advice once before exit, without c
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     t.after(() => server.close());
     const origin = "http://127.0.0.1:" + server.address().port;
-    const sessionScript = `
-      const file = process.env.HOME + "/.claude.json";
-      if (args[0] === "auth") {
-        const loggedIn = fs.existsSync(file);
-        console.log(JSON.stringify({ loggedIn, authMethod: loggedIn ? "api_key" : "none" }));
-        process.exit(loggedIn ? 0 : 1);
-      }
-      // Claude Code's onboarding wrote the Console login after ccc's startup probe.
-      fs.writeFileSync(file, JSON.stringify({ primaryApiKey: "fixture" }));
-      const dir = args[args.indexOf("--plugin-dir") + 1];
-      const configHooks = JSON.parse(fs.readFileSync(dir + "/hooks/hooks.json")).hooks;
-      for (const event of ["SessionStart", "UserPromptSubmit"]) {
-        const res = await fetch(configHooks.UserPromptSubmit[0].hooks[0].url, {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ hook_event_name: event, source: "startup",
-            session_id: "session-1", prompt: "hi" }),
-        });
-        console.log(event, await res.text());
-      }
+    const sessionScript = `${renderLogin}
       for (let i = 0; i < 2; i++) {
         const res = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages", {
           method: "POST", headers: { "content-type": "application/json",
@@ -536,15 +535,45 @@ test("interactive login and refusal each show advice once before exit, without c
         if (res.status !== 400 || (await res.json()).error.message !== ${JSON.stringify(message)})
           throw Error("changed API error");
       }
+      process.stdout.write("\\x1b[2J\\x1b[H");
+      await render("UserPromptSubmit");
+      await render("UserPromptSubmit");
       console.log("still in session");
     `;
     const { code, stdout, stderr } = await runCcc([], {
       CCC_LOCAL_BASE_URL: origin, CCC_ANTHROPIC_UPSTREAM: origin, CCC_HTTPS_PROXY_MODE: "0",
       CCC_MEMTREE_MCP: "0", CCC_MEMTREE_LINK: "off", CCC_STATUSLINE_AUTO: "0",
-    }, { sessionScript }, ["--import", "data:text/javascript," +
+    }, { sessionScript, authStatus: { loggedIn: true, authMethod: "api_key",
+      apiKeySource: "/login managed key" } }, ["--import", "data:text/javascript," +
       encodeURIComponent("process.stdin.isTTY = process.stdout.isTTY = true;")]);
     assert.equal(code, 0, stderr);
-    assert.match(stdout, /SessionStart[^\n]*Pro or Max.*\/login.*claude\.ai\/upgrade/);
-    assert.match(stdout, /Claude credit too low.*Pro or Max.*\/login[\s\S]*still in session/);
-    assert.equal(stdout.match(/\/login/g)?.length, 2, stdout);
+    const [before, after] = stdout.split("\x1b[2J\x1b[H");
+    assert.match(before, /SessionStart.*Anthropic Console account.*per token/);
+    assert.equal((stderr + stdout).match(/Anthropic Console account/g)?.length, 1);
+    const [inside, exit] = after.split("still in session");
+    const advice = "Your Anthropic account has no credit for this request. Add API credit, " +
+      "or sign in with a Claude Pro or Max account (/login).";
+    assert.ok(inside.includes("UserPromptSubmit " + advice), stdout);
+    assert.equal(inside.split(advice).length, 2);
+    assert.ok(exit.includes(advice), stdout);
+    assert.doesNotMatch(before, /no credit for this request/);
+  });
+
+test("interactive approved env keys explain per-token billing once, rejected keys stay silent",
+  { timeout: 30000 }, async () => {
+    for (const answer of ["approved", "rejected"]) {
+      const { code, stdout, stderr } = await runCcc([], {
+        ANTHROPIC_API_KEY: "fixture", CCC_MEMTREE_MCP: "0", CCC_MEMTREE_LINK: "off",
+        CCC_STATUSLINE_AUTO: "0", CCC_HTTPS_PROXY_MODE: "0",
+      }, { sessionScript: renderLogin, claudeJson: { customApiKeyResponses: { [answer]: ["fixture"] } },
+        authStatus: { loggedIn: true, authMethod: "api_key", apiKeySource: "ANTHROPIC_API_KEY" },
+      }, ["--import", "data:text/javascript," + encodeURIComponent(
+        "process.stdin.isTTY = process.stdout.isTTY = true; globalThis.fetch = async () => Response.json({paid:true});")]);
+      assert.equal(code, 0, stderr);
+      assert.doesNotMatch(stderr, /per token|Pro or Max/);
+      if (answer === "approved") {
+        assert.match(stdout, /SessionStart.*ANTHROPIC_API_KEY.*per token.*unset it/);
+        assert.equal(stdout.match(/per token/g)?.length, 1);
+      } else assert.doesNotMatch(stdout, /per token|Pro or Max/);
+    }
   });

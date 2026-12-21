@@ -2,14 +2,9 @@
  * What ccc says about Claude Code's sign-in before Claude Code starts, and the
  * diagnostics that show whether it helped.
  *
- * Claude Code's own answer (claude-auth-status.ts) decides when it is
- * available; otherwise the config-file guess does, as before
- * (claude-plan-warning.ts). Not signed in at all is the case that stalls new
- * users (they open Claude Code, never finish its sign-in and never send a
- * message), so in a terminal that message waits for Enter: Claude Code's
- * screen would cover a printed line within a second. API billing (a Console
- * sign-in or an API key) is said without blocking, again inside Claude Code
- * at its first SessionStart.
+ * Only a successful probe can establish billing. Config files can explain
+ * an override, but cannot establish that the current login needs a plan.
+ * Interactive billing notices are rendered by Claude Code's hooks.
  *
  * The sign-in type is kept between launches (SIGN_IN_STATE_FILE, a type name
  * and a time, nothing else) so a later launch can tell that the user signed
@@ -20,11 +15,11 @@ import * as path from "node:path";
 import * as readline from "node:readline";
 import { CLAUDE_AUTH_TYPES } from "./claude-auth.js";
 import { isCi } from "./install-ping.js";
-import { apiKeyOverrideText, creditReminderText, needsCreditReminder, needsPlanWarning, PAID_PLANS, } from "./claude-plan-warning.js";
+import { apiKeyOverrideText, creditReminderText, needsCreditReminder, needsPlanWarning, } from "./claude-plan-warning.js";
 export const PLAN_URL = "https://claude.ai/upgrade";
 export const MEMTREE_CREDIT_LINE = "Your MemTree credit covers MemTree, not Claude itself.";
 export const NOT_SIGNED_IN_LINES = [
-    "Claude Code isn't signed in to a Claude plan yet. ccc needs Claude Pro or Max.",
+    "Claude Code isn't signed in. Use Claude Pro or Max, or an API key with credit.",
     "  - Have one? Choose \"Claude account with subscription\" when Claude Code asks, " +
         "or run /login.",
     `  - Don't have one? Get Pro at ${PLAN_URL}, then run /login.`,
@@ -39,7 +34,6 @@ export const SIGN_IN_WARNING_KINDS = [
 ];
 /** The file in ccc's config directory holding the last sign-in type Claude Code reported. */
 export const SIGN_IN_STATE_FILE = "claude-sign-in-state.json";
-const CLOUD_AUTH = ["bedrock", "vertex", "foundry"];
 /**
  * Whether the sign-in message applies this launch: not right after ccc installed Claude
  * Code (the installer has just said Claude Code asks to sign in). `locateClaude()` gives
@@ -52,8 +46,7 @@ export function signInNoticeApplies(foundBeforeInstall) {
  * The probe as this session will see it. `claude auth status` runs non-interactively,
  * so it counts an ANTHROPIC_API_KEY the user rejected at Claude Code's prompt; the
  * interactive session skips that key (apiKeyOverride gives no ANTHROPIC_API_KEY
- * override), so the probe's "api_key" says nothing about it: treated as unknown and left
- * to the config files (release 1.0.32 review r1).
+ * override), so the probe's "api_key" says nothing about it: treated as unknown (release 1.0.32 review r1).
  */
 export function sessionProbe(probe, override) {
     const status = probe.status;
@@ -73,25 +66,27 @@ export function mayWaitForEnter(interactive, stderrIsTty, env) {
 /** The sign-in message before Claude Code starts, or undefined when there is nothing to say. */
 export function signInNotice(input) {
     const status = input.probe.status;
-    const auth = status?.auth ?? input.fallback.auth;
-    if (CLOUD_AUTH.includes(auth))
+    if (input.probe.result !== "ok" || !status)
         return undefined;
-    const plan = PAID_PLANS.includes(status?.plan ?? "unknown") ? status.plan : input.fallback.plan;
-    if (needsCreditReminder({ refused: input.creditRefused, plan }) && auth !== "none") {
-        // A skipped probe (--settings, --setting-sources, --bare): the key's source as read
-        // from the config files may not be this session's, so it isn't named.
-        const skipped = input.probe.result === "skipped";
-        const source = input.override?.asks || skipped ? undefined : input.override?.source;
-        return notice("credit_reminder", [yellow(creditReminderText(source), input.color)]);
-    }
-    if (status && status.auth !== "unknown") {
-        return noticeFromStatus(status.auth, status.plan, status.keySource, input);
-    }
-    // --settings, --setting-sources or --bare: the session doesn't read the config files
-    // the way the fallback does, so it has nothing reliable to say.
-    if (input.probe.result === "skipped")
+    const { auth, plan, keySource } = status;
+    if (auth === "none")
+        return notSignedIn(input.color, true);
+    if (!needsPlanWarning(status))
         return undefined;
-    return noticeFromConfig(input);
+    // Until the interactive key question is answered it may be a subscription session.
+    if (input.override?.asks)
+        return undefined;
+    if (needsCreditReminder({ refused: input.creditRefused, plan })) {
+        const text = creditReminderText(keySource ?? input.override?.source);
+        return notice("credit_reminder", [yellow(text, input.color)]);
+    }
+    if (auth === "subscription")
+        return notice("api_billing", [yellow(FREE_PLAN_TEXT, input.color)]);
+    if (input.override && input.fallback.subscriptionLogin) {
+        return notice("key_override", [apiKeyOverrideText(input.override, input.color)]);
+    }
+    const text = apiBillingText(keySource ?? input.override?.source, false);
+    return notice("api_billing", [yellow(text, input.color)]);
 }
 /** The lines on stderr (stdout stays Claude Code's in print runs). */
 export function printSignInNotice(notice) {
@@ -225,42 +220,8 @@ export class SignInTracker {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-function noticeFromStatus(auth, plan, source, input) {
-    if (auth === "none")
-        return notSignedIn(input.color, true);
-    if (auth === "api_key") {
-        // A Claude plan on file that a key beats: the key's own line says how to drop it.
-        if (input.override && input.fallback.subscriptionLogin === true) {
-            return notice("key_override", [apiKeyOverrideText(input.override, input.color)]);
-        }
-        const asks = input.override?.source === source && input.override?.asks === true;
-        return apiBilling(source ?? input.override?.source, asks, input.color);
-    }
-    if (auth === "subscription" && plan === "free")
-        return freePlan(input.color);
-    return undefined;
-}
-/** Claude Code could not be asked: the config files' guess, without blocking. */
-function noticeFromConfig(input) {
-    const { fallback, override, color } = input;
-    if (needsPlanWarning(fallback)) {
-        if (fallback.auth === "api_key" || fallback.seen === "api_key") {
-            return apiBilling(override?.source, override?.asks, color);
-        }
-        const shown = notSignedIn(color, false);
-        return { ...shown, kind: "unknown" };
-    }
-    if (override && fallback.subscriptionLogin === true) {
-        return notice("key_override", [apiKeyOverrideText(override, color)]);
-    }
-    return undefined;
-}
 function notSignedIn(color, pause) {
     return { kind: "not_signed_in", lines: NOT_SIGNED_IN_LINES.map((l) => yellow(l, color)), pause };
-}
-function apiBilling(source, asks, color) {
-    const text = apiBillingText(source, asks === true);
-    return { ...notice("api_billing", [yellow(text, color)]), sessionLine: text };
 }
 /** The API-billing message, naming the env variable or setting when one is known. */
 export function apiBillingText(source, asks) {
@@ -281,12 +242,8 @@ export function apiBillingText(source, asks) {
     return "Claude Code is signed in for API billing (an Anthropic Console account), so Claude " +
         `bills that account per token, not a Claude plan. ${MEMTREE_CREDIT_LINE} ${SWITCH_TO_PLAN}`;
 }
-/** A claude.ai account on the free plan: Claude Code bills it like an API account. */
-export const FREE_PLAN_TEXT = "Claude Code is signed in to a Claude account without Pro or Max, so Claude bills its " +
-    `usage separately, not a plan. ${MEMTREE_CREDIT_LINE} Get Pro at ${PLAN_URL}, then run /login.`;
-function freePlan(color) {
-    return { ...notice("api_billing", [yellow(FREE_PLAN_TEXT, color)]), sessionLine: FREE_PLAN_TEXT };
-}
+export const FREE_PLAN_TEXT = "Use Claude Pro or Max (/login), or an Anthropic API key with credit " +
+    `(billed per token). ${PLAN_URL}`;
 function notice(kind, lines) {
     return { kind, lines, pause: false };
 }
