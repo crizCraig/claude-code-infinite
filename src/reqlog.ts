@@ -614,7 +614,7 @@ export interface MemtreeRecord {
 export interface NoticeRecord {
   kind: "notice";
   event: "claimed";
-  via: "MessageDisplay" | "Stop" | "StopFailure";
+  via: "MessageDisplay" | "Stop";
 }
 
 export type RequestRecord = MessagesRecord | MemtreeRecord | NoticeRecord | ThreadRefusedRecord;

@@ -492,105 +492,50 @@ test("ccc --resume <id> forwards the existing session and uses absolute Windows 
   assert.equal(fs.readFileSync(transcript, "utf8"), '{"type":"user"}\n');
 });
 
-const creditAdvice = "Your Anthropic account has no credit for this request. " +
-  "If you have Claude Pro or Max, sign in with /login. " +
-  "Otherwise, add API credit: https://platform.claude.com/settings/billing";
-
-for (const scenario of ["paid OAuth", "API key retry", "subagent success", "unrelated 400", "missed refresh", "hook only"]) {
-  test(`credit advice — ${scenario}`, { timeout: 30_000 }, async t => {
-    const message = scenario === "unrelated 400" ? "No active Claude plan"
-      : "Your credit balance is too low to access the Anthropic API.";
+for (const scenario of ["main", "subagent", "clear", "print"]) {
+  test(`credit exit fallback — ${scenario}`, { timeout: 30_000 }, async t => {
     const server = http.createServer((req, res) => {
       req.resume();
       res.setHeader("content-type", "application/json");
       if (req.url !== "/v1/messages") return res.end(JSON.stringify({ paid: true, sessions: [] }));
-      if (req.headers["x-claude-code-agent-id"]) {
-        return res.end(JSON.stringify({ type: "message", content: [{ type: "text", text: "ok" }] }));
-      }
       res.writeHead(400);
-      res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message } }));
+      res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error",
+        message: "Your credit balance is too low to access the Anthropic API." } }));
     });
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     t.after(() => server.close());
     const origin = "http://127.0.0.1:" + server.address().port;
-    const key = scenario === "API key retry";
-    const hookOnly = scenario === "hook only";
+    const print = scenario === "print";
     const sessionScript = `
-      const { execSync } = await import("node:child_process");
-      const dir = args[args.indexOf("--plugin-dir") + 1];
-      const configHooks = JSON.parse(fs.readFileSync(dir + "/hooks/hooks.json")).hooks;
-      async function hook(event) {
-        const res = await fetch(configHooks[event][0].hooks[0].url, {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ hook_event_name: event, session_id: "session-1", prompt: "hi" }),
-        });
-        const result = await res.text();
-        if (!res.ok) throw Error(result);
-        if (result) console.log(event, JSON.parse(result).systemMessage);
+      const response = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages", {
+        method: "POST", headers: { "content-type": "application/json",
+          "x-claude-code-session-id": "session-1",
+          ...(${scenario === "subagent"} && { "x-claude-code-agent-id": "agent-1" }) },
+        body: JSON.stringify({ model: "claude-x", max_tokens: 64,
+          messages: [{ role: "user", content: "hi" }] }),
+      });
+      if (response.status !== 400) throw Error(await response.text());
+      await response.text();
+      if (${scenario === "clear"}) {
+        const dir = args[args.indexOf("--plugin-dir") + 1];
+        const url = JSON.parse(fs.readFileSync(dir + "/hooks/hooks.json")).hooks.Stop[0].hooks[0].url;
+        const clear = await fetch(url, { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ hook_event_name: "SessionStart", source: "clear", session_id: "session-2" }) });
+        if (!clear.ok) throw Error(await clear.text());
       }
-      async function request(agent = false) {
-        const res = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages", {
-          method: "POST", headers: { "content-type": "application/json",
-            "x-claude-code-session-id": "session-1",
-            ...(agent && { "x-claude-code-agent-id": "agent-1" }),
-            ...(${key} ? { "x-api-key": "fixture" } : { authorization: "Bearer sk-ant-oat-fixture" }) },
-          body: JSON.stringify({ model: "claude-x", max_tokens: 64,
-            system: "x-anthropic-billing-header: cc_version=2.1.333; cc_turn_origin=human;",
-            messages: [{ role: "user", content: "hi" }] }),
-        });
-        const body = await res.json();
-        if (agent ? res.status !== 200 : res.status !== 400 || body.error.message !== ${JSON.stringify(message)})
-          throw Error("changed API response");
-      }
-      function refresh() {
-        const settings = args.indexOf("--settings");
-        if (settings < 0) return;
-        if (process.platform === "win32") throw Error("unexpected POSIX status line");
-        const { statusLine } = JSON.parse(fs.readFileSync(args[settings + 1]));
-        const text = execSync(statusLine.command, { encoding: "utf8" });
-        console.log("status", text.trim().replace(/\\s+/g, " "));
-      }
-      await hook("UserPromptSubmit");
-      console.log("before response");
-      await request();
-      if (${scenario === "subagent success"}) await request(true);
-      await hook("StopFailure");
-      if (${hookOnly}) await hook("StopFailure");
-      if (${scenario !== "missed refresh"}) refresh();
-      console.log("end of turn");
-      if (${key || scenario === "missed refresh" || scenario === "unrelated 400"}) {
-        await hook("UserPromptSubmit");
-        if (${key}) await request();
-        await hook("Stop");
-        refresh();
-      }
-      console.log("still in session");
     `;
-    const { code, stdout, stderr } = await runCcc(hookOnly ? ['--settings={}'] : [], {
+    const { code, stdout, stderr } = await runCcc(print ? ["-p", "hi"] : [], {
       CCC_LOCAL_BASE_URL: origin, CCC_ANTHROPIC_UPSTREAM: origin, CCC_HTTPS_PROXY_MODE: "0",
       CCC_MEMTREE_MCP: "0", CCC_MEMTREE_LINK: "off", CCC_STATUSLINE_AUTO: "0",
-    }, { sessionScript, claudeJson: scenario === "paid OAuth" ? { oauthAccount: { organizationType: "claude_max" } } : {},
-      authStatus: key ? { loggedIn: true, authMethod: "api_key", apiKeySource: "/login managed key" }
-        : { loggedIn: true, authMethod: "oauth_token" },
-    }, ["--import", "data:text/javascript," +
+    }, { sessionScript, authStatus: { loggedIn: true, authMethod: "oauth_token" } },
+    print ? [] : ["--import", "data:text/javascript," +
       encodeURIComponent("process.stdin.isTTY = process.stdout.isTTY = true;")]);
     assert.equal(code, 0, stderr);
-    const [inside, exit] = stdout.split("still in session");
-    const [before, turn] = inside.split("before response");
-    assert.ok(!before.includes(creditAdvice));
-    if (scenario === "unrelated 400") {
-      assert.doesNotMatch(stdout + stderr, /no credit for this request|API key with credit/);
-      return;
-    }
-    const [first, next] = turn.split("end of turn");
-    if (scenario === "missed refresh") {
-      assert.ok(next.includes("UserPromptSubmit " + creditAdvice), stdout);
-    } else {
-      const channel = hookOnly || process.platform === "win32" ? "StopFailure " : "status ";
-      assert.ok(first.includes(channel + creditAdvice), stdout);
-      assert.equal(first.split(creditAdvice).length - 1, 1);
-      if (process.platform !== "win32") assert.ok(!next.includes(creditAdvice), stdout);
-    }
-    assert.equal(exit.split(creditAdvice).length - 1, 1);
+    const result = JSON.parse(stdout.split("\n").find(line => line.startsWith('{"type":"result"')));
+    const advice = /Your Anthropic account has no credit for this request\./g;
+    assert.equal((stdout.match(advice) ?? []).length, scenario === "main" ? 1 : 0, stdout);
+    assert.equal((stderr.match(advice) ?? []).length, print ? 1 : 0, stderr);
+    assert.ok(!result.args.some(arg => /^--settings(?:=|$)/.test(arg)));
+    assert.ok(!result.hooks?.includes("StopFailure"));
   });
 }

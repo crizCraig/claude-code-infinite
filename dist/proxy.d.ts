@@ -259,8 +259,6 @@ export interface ProxyOptions {
      * e.g. a rate limit Anthropic answered with (rate-limit.ts). Called once per prompt.
      */
     promptSubmitNotice?: () => string | undefined;
-    /** Main turn refusal advice, after Stop or StopFailure. */
-    stopNotice?: (event: "Stop" | "StopFailure") => string | undefined;
     /**
      * Opens `/memtree-view`'s link in the user's browser (open-url.ts). The CLI
      * passes it only for interactive local sessions (not `-p`, SSH or CI);
@@ -338,6 +336,8 @@ export interface RunningProxy {
      * then, and again after /clear until its first turn.
      */
     mainSessionId: () => string | undefined;
+    /** Whether the current main session received a credit refusal, for the exit notice. */
+    creditRefused: () => boolean;
     /**
      * The pid of the Claude Code process this ccc launched. Its memtree MCP server (a
      * child of that process) is then told which session the process is on
@@ -403,8 +403,6 @@ interface ProxyState {
     sessionStartNotice?: () => string | undefined;
     /** ProxyOptions.promptSubmitNotice. */
     promptSubmitNotice?: () => string | undefined;
-    /** Main turn refusal advice, after Stop or StopFailure. */
-    stopNotice?: (event: "Stop" | "StopFailure") => string | undefined;
     /** ProxyOptions.openUrl. */
     openUrl?: UrlOpener;
     /** ProxyOptions.projectTrees. */
@@ -420,6 +418,11 @@ interface ProxyState {
     notices: NoticeDeliveryQueue;
     /** RunningProxy.mainSessionId. */
     resumableMainSession?: string;
+    /** Requests keep their session object so a late refusal cannot follow /clear. */
+    creditSession?: {
+        id?: string;
+        refused: boolean;
+    };
     /** The session ccc's own Claude Code process is on (its newest SessionStart hook). */
     hostSession?: string;
     /** RunningProxy.setHostPid. */

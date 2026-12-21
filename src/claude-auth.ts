@@ -157,31 +157,37 @@ export function claudeAuthFromHeaders(
   return "unknown";
 }
 
-/** A known Anthropic error in a JSON error body, by code; undefined otherwise. */
-export function upstreamErrorCode(body: Buffer | string): UpstreamErrorCode | undefined {
-  const text = typeof body === "string" ? body : body.subarray(0, 16 * 1024).toString("utf8");
-  let error;
+/** Anthropic also sends invalid_request_error with only the message identifying credit. */
+function creditRefusal(body: Buffer | string): { error: { message?: string } } | undefined {
+  if (body.length > 16 * 1024) return undefined;
   try {
-    error = JSON.parse(text)?.error;
-  } catch {
-    return undefined;
-  }
-  if (error?.code === CREDIT_BALANCE_TOO_LOW || error?.type === CREDIT_BALANCE_TOO_LOW ||
-      (typeof error?.message === "string" && /^(?:your )?credit balance (?:is )?too low\b/i.test(error.message))) {
-    return CREDIT_BALANCE_TOO_LOW;
-  }
+    const envelope = JSON.parse(body.toString());
+    const error = envelope?.error;
+    if (error?.code === CREDIT_BALANCE_TOO_LOW || error?.type === CREDIT_BALANCE_TOO_LOW ||
+        (typeof error?.message === "string" && /^(?:your )?credit balance (?:is )?too low\b/i.test(error.message))) {
+      return envelope;
+    }
+  } catch { /* Non-JSON errors pass through unchanged. */ }
   return undefined;
 }
 
-/** Claude Code truncates long status rows. Hooks and exit use the same words on one line. */
-export const CREDIT_NOTICE_ROWS = [
-  "Your Anthropic account has no credit for this request.",
-  "If you have Claude Pro or Max, sign in with /login.",
-  "Otherwise, add API credit: https://platform.claude.com/settings/billing",
-] as const;
+export function upstreamErrorCode(body: Buffer | string): UpstreamErrorCode | undefined {
+  return creditRefusal(body) ? CREDIT_BALANCE_TOO_LOW : undefined;
+}
+
+/** Keep the original error, including its message prefix and request id. */
+export function annotateCreditRefusal(body: Buffer): Buffer | undefined {
+  const envelope = creditRefusal(body);
+  if (!envelope) return undefined;
+  const message = envelope.error.message;
+  envelope.error.message = (message ? message + "\n\n" : "") + creditNoticeText(false);
+  return Buffer.from(JSON.stringify(envelope));
+}
 
 export function creditNoticeText(color: boolean): string {
-  const text = CREDIT_NOTICE_ROWS.join(" ");
+  const text = "Your Anthropic account has no credit for this request. " +
+    "If you have Claude Pro or Max, sign in with /login. Otherwise, add API credit:\n" +
+    "https://platform.claude.com/settings/billing";
   return color ? `\x1b[33m${text}\x1b[39m` : text;
 }
 

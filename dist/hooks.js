@@ -599,7 +599,7 @@ export function parseNoticeHookInput(value) {
         }
         return input;
     }
-    if (input.hook_event_name === "Stop" || input.hook_event_name === "StopFailure") {
+    if (input.hook_event_name === "Stop") {
         if (input.stop_hook_active !== undefined &&
             typeof input.stop_hook_active !== "boolean") {
             return null;
@@ -669,7 +669,6 @@ export function createSessionNoticePlugin(hookUrl, opts = {}) {
     const compactHook = { type: "http", url: `${url.origin}${PRECOMPACT_HOOK_PATH}`, timeout: 5 };
     const hooks = {
         Stop: [{ hooks: [hook] }],
-        StopFailure: [{ hooks: [hook] }],
         UserPromptSubmit: [{ hooks: [hook] }],
         SubagentStart: [{ hooks: [hook] }],
         SubagentStop: [{ hooks: [hook] }],
@@ -858,57 +857,5 @@ export function supportsMessageDisplay(versionOutput) {
             return current[i] > minimum[i];
     }
     return true;
-}
-/**
- * Claude Code 2.1.353 fires StopFailure but discards its output. It refreshes
- * the status line after the error, so also put the advice there. Use only
- * session files, never promote project commands to trusted --settings, and
- * leave an explicit --settings alone (Claude uses only the last one).
- */
-export function creditStatusLine(dir, settings, platform = process.platform) {
-    if (platform === "win32")
-        return undefined;
-    try {
-        for (const name of ["settings.json", "settings.local.json"]) {
-            const project = path.join(process.cwd(), ".claude", name);
-            if (fs.existsSync(project) && JSON.parse(fs.readFileSync(project, "utf8")).statusLine) {
-                return undefined;
-            }
-        }
-        const current = fs.existsSync(settings)
-            ? JSON.parse(fs.readFileSync(settings, "utf8")).statusLine : undefined;
-        if (current !== undefined && (current?.type !== "command" || typeof current.command !== "string")) {
-            return undefined;
-        }
-        const advice = path.join(dir, "credit-advice");
-        const file = path.join(dir, "credit-settings.json");
-        const rendered = path.join(dir, "credit-rendered");
-        const quoted = singleQuoteForShell(advice);
-        // A managed setting can override this command. Mark delivery only when it runs.
-        // Pass stdin to the user's command, or drain it so the writer never gets EPIPE.
-        const command = `if [ -s ${quoted} ]; then cat ${quoted} && : > ${singleQuoteForShell(rendered)}; fi\n` +
-            (current?.command || "cat >/dev/null");
-        const statusLine = { ...current, type: "command", command };
-        fs.writeFileSync(file, JSON.stringify({ statusLine }), { mode: 0o600 });
-        return {
-            file,
-            show(line) {
-                try {
-                    fs.writeFileSync(advice, line + "\n", { mode: 0o600 });
-                }
-                catch { /* Fall back to the next prompt and exit. */ }
-            },
-            clear() {
-                try {
-                    fs.rmSync(advice, { force: true });
-                }
-                catch { /* Session cleanup retries. */ }
-                return fs.existsSync(rendered);
-            },
-        };
-    }
-    catch {
-        return undefined;
-    }
 }
 //# sourceMappingURL=hooks.js.map

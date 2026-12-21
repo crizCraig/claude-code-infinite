@@ -319,9 +319,9 @@ export class DiagnosticsRequestSink implements RequestLogSink {
     if ((rec.rateLimit || answered) && mainTurn(rec)) {
       this.onMainTurnAnswer?.(rec.rateLimit ?? null, Date.now() - (rec.totalMs ?? 0));
     }
-    if (rec.upstreamError === CREDIT_BALANCE_TOO_LOW) {
+    if (mainConversation && rec.upstreamError === CREDIT_BALANCE_TOO_LOW) {
       this.diagnostics.recordLimited("credit", "error", { code: CREDIT_BALANCE_TOO_LOW });
-      if (mainConversation) this.onCreditBalanceTooLow?.(rec.claudeAuth);
+      this.onCreditBalanceTooLow?.(rec.claudeAuth);
       // An API key's refusal; a subscription token's header (extra usage spent) stays one.
       if (rec.claudeAuth === undefined || rec.claudeAuth === "unknown") {
         this.onClaudeAuth?.("api_key");

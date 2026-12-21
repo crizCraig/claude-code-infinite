@@ -19,7 +19,7 @@ import { sanitizeEvent } from "../dist/diagnostics-schema.js";
 test("credit_balance_too_low gives the same login and billing options to everyone", () => {
   assert.equal(creditNoticeText(false), "Your Anthropic account has no credit for this request. " +
     "If you have Claude Pro or Max, sign in with /login. " +
-    "Otherwise, add API credit: https://platform.claude.com/settings/billing");
+    "Otherwise, add API credit:\nhttps://platform.claude.com/settings/billing");
 });
 
 test("warns on an API key or no sign-in, unless a paid plan is recorded", () => {

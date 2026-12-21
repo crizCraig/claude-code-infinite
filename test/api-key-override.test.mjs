@@ -91,8 +91,7 @@ test("interactive: ANTHROPIC_API_KEY is used once approved, asked when new, not 
 test("the credit notice is independent of API key overrides", () => {
   const generic = creditNoticeText(false);
   assert.doesNotMatch(generic, /ANTHROPIC_|apiKeyHelper/);
-  assert.match(creditNoticeText(true), /^\x1b\[33m.*\x1b\[39m$/);
-  assert.doesNotMatch(generic, /\n/);
+  assert.match(creditNoticeText(true), /^\x1b\[33m.*\x1b\[39m$/s);
 });
 test("diagnostics: env_api_key_set is a boolean, from the variables' names only", () => {
   assert.equal(envApiKeySet({ ANTHROPIC_API_KEY: KEY }), true);

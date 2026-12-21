@@ -109,7 +109,7 @@ test("credit balance too low: recognised in Anthropic's error body, nothing else
   }
   assert.equal(upstreamErrorCode('{"error":{"code":"no_plan"}}'), undefined);
   assert.equal(upstreamErrorCode('{"error":{"message":"invalid prompt: credit balance is too low"}}'), undefined);
-  assert.doesNotMatch(creditNoticeText(false), /\n/);
+  assert.ok(creditNoticeText(false).endsWith("\nhttps://platform.claude.com/settings/billing"));
 });
 
 test("the schema allows exactly these types and plans, and drops anything else", () => {

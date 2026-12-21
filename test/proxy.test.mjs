@@ -12166,19 +12166,47 @@ test("MemTree tool reads carry the tool and session on to the server; malformed 
   }
 });
 
-test("StopFailure carries only main-turn advice and never indexes a missing answer", async t => {
-  const memtree = new MemtreeClient({ baseUrl: "http://127.0.0.1:9", apiKey: "fixture" });
-  let indexes = 0;
-  let calls = 0;
-  memtree.scheduleFinalIndex = () => { indexes++; };
-  const proxy = await startProxy({ memtree, stopNotice: () => "advice " + ++calls });
-  t.after(() => proxy.close());
-  await armMainTurn(proxy, "hi");
-  const stop = { hook_event_name: "StopFailure", prompt_id: "prompt-main" };
-  assert.equal((await postHook(proxy, { ...stop, agent_id: "agent-1" })).status, 204);
-  assert.equal((await postHook(proxy, { ...stop, prompt_id: "stale" })).status, 204);
-  assert.deepEqual((await postHook(proxy, stop)).body, { systemMessage: "advice 1" });
-  assert.equal(indexes, 0);
-  assert.deepEqual((await postHook(proxy, { hook_event_name: "Stop" })).body,
-    { systemMessage: "advice 2" });
-});
+for (const scenario of ["credit", "gzip credit", "unrelated", "subagent"]) {
+  test(`Anthropic 400 — ${scenario}`, async t => {
+    const gzip = scenario === "gzip credit";
+    const agent = scenario === "subagent";
+    const message = scenario === "unrelated" ? "No active Claude plan"
+      : gzip ? "Account balance exhausted." : "Your credit balance is too low to access the Anthropic API.";
+    const original = { type: "error", request_id: "req_123",
+      error: { type: "invalid_request_error", message, ...(gzip && { code: "credit_balance_too_low" }) } };
+    const json = JSON.stringify(original, null, 2);
+    const raw = gzip ? gzipSync(json) : Buffer.from(json);
+    const upstream = await listen((req, res) => {
+      req.resume();
+      res.writeHead(400, { "content-type": "application/json", "content-length": raw.length,
+        "request-id": "req_123", ...(gzip && { "content-encoding": "gzip" }) });
+      res.end(raw);
+    });
+    t.after(upstream.close);
+    const records = [];
+    const proxy = await startProxy({ upstreamOrigin: upstream.origin,
+      memtree: new MemtreeClient({ baseUrl: upstream.origin, apiKey: "unused" }),
+      reqlog: { log: rec => records.push(rec) } });
+    t.after(() => proxy.close());
+    const res = await fetch(`http://127.0.0.1:${proxy.port}/v1/messages`, {
+      method: "POST", headers: { "content-type": "application/json", "x-claude-code-session-id": "session-1",
+        ...(agent && { "x-claude-code-agent-id": "agent-1" }) },
+      body: JSON.stringify({ model: "claude-x", max_tokens: 64, stream: true,
+        messages: [{ role: "user", content: "hi" }] }),
+    });
+    assert.equal(res.status, 400);
+    assert.equal(res.headers.get("request-id"), "req_123");
+    const body = await res.text();
+    const record = records.find(rec => rec.kind === "messages");
+    if (agent || scenario === "unrelated") {
+      assert.equal(body, json);
+      assert.equal(record.upstreamError, undefined);
+    } else {
+      assert.deepEqual(JSON.parse(body), { ...original, error: { ...original.error,
+        message: message + "\n\nYour Anthropic account has no credit for this request. " +
+          "If you have Claude Pro or Max, sign in with /login. Otherwise, add API credit:\n" +
+          "https://platform.claude.com/settings/billing" } });
+      assert.equal(record.upstreamError, "credit_balance_too_low");
+    }
+  });
+}

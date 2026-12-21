@@ -69,10 +69,9 @@ export declare function claudeSubscriptionLogin(opts?: ClaudeAuthOptions): boole
 export declare function claudePlanFromConfig(opts?: ClaudeAuthOptions): ClaudePlan;
 /** The sign-in type a request's auth headers show, or undefined when they show none. */
 export declare function claudeAuthFromHeaders(headers: Record<string, string | string[] | undefined>): ClaudeAuthType | undefined;
-/** A known Anthropic error in a JSON error body, by code; undefined otherwise. */
 export declare function upstreamErrorCode(body: Buffer | string): UpstreamErrorCode | undefined;
-/** Claude Code truncates long status rows. Hooks and exit use the same words on one line. */
-export declare const CREDIT_NOTICE_ROWS: readonly ["Your Anthropic account has no credit for this request.", "If you have Claude Pro or Max, sign in with /login.", "Otherwise, add API credit: https://platform.claude.com/settings/billing"];
+/** Keep the original error, including its message prefix and request id. */
+export declare function annotateCreditRefusal(body: Buffer): Buffer | undefined;
 export declare function creditNoticeText(color: boolean): string;
 /** "claude_max" + "default_claude_max_20x" → "max_20x"; "pro" → "pro". */
 export declare function planFrom(type: string | undefined, rateTier: string | undefined): ClaudePlan;
