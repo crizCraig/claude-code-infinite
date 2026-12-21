@@ -196,6 +196,9 @@ test("the tee reports a request Anthropic answered, so a stale refusal can be fo
   const rec = (extra) => ({ kind: "messages", turnType: "first-user", ...extra });
   sink.log(rec({ claudeAuth: "subscription", upstreamStatus: 400,
                  upstreamError: "credit_balance_too_low" }));
+  // A stream can fail after the HTTP 200. Never clear the marker, even transiently.
+  sink.log(rec({ claudeAuth: "subscription", upstreamStatus: 200,
+                 upstreamError: "credit_balance_too_low" }));
   sink.log(rec({ claudeAuth: "subscription", upstreamStatus: 429 }));
   sink.log(rec({ claudeAuth: "subscription" })); // no answer (aborted, network)
   assert.equal(ok.length, 0);

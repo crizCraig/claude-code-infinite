@@ -109,6 +109,16 @@ test("credit balance too low: recognised in Anthropic's error body, nothing else
   }
   assert.equal(upstreamErrorCode('{"error":{"code":"no_plan"}}'), undefined);
   assert.equal(upstreamErrorCode('{"error":{"message":"invalid prompt: credit balance is too low"}}'), undefined);
+  const { error } = JSON.parse(body);
+  for (const invalid of [
+    { ...error, code: "invalid_field", message: "Credit balance too low is not an allowed label." },
+    { ...error, code: "invalid_field" },
+    { ...error, message: error.message + " is not a valid label." },
+    { ...error, type: "authentication_error" },
+  ]) {
+    assert.equal(upstreamErrorCode(JSON.stringify({ error: invalid })), undefined);
+  }
+  assert.equal(upstreamErrorCode(JSON.stringify({ error, detail: "x".repeat(17_000) })), CREDIT_BALANCE_TOO_LOW);
   assert.ok(creditNoticeText(false).endsWith("\nhttps://platform.claude.com/settings/billing"));
 });
 

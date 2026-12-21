@@ -157,30 +157,30 @@ export function claudeAuthFromHeaders(
   return "unknown";
 }
 
-/** Anthropic also sends invalid_request_error with only the message identifying credit. */
-function creditRefusal(body: Buffer | string): { error: { message?: string } } | undefined {
-  if (body.length > 16 * 1024) return undefined;
+const CREDIT_SENTENCE = "Your credit balance is too low to access the Anthropic API.";
+const CREDIT_MESSAGE = CREDIT_SENTENCE + " Please go to Plans & Billing to upgrade or purchase credits.";
+
+/** Observe a JSON error body or an already decoded SSE error event. */
+export function upstreamErrorCode(
+  body: Buffer | string | { error?: unknown }
+): UpstreamErrorCode | undefined {
+  let error: { code?: unknown; type?: unknown; message?: unknown } | undefined;
   try {
-    const envelope = JSON.parse(body.toString());
-    const error = envelope?.error;
-    if (error?.code === CREDIT_BALANCE_TOO_LOW || error?.type === CREDIT_BALANCE_TOO_LOW ||
-        (typeof error?.message === "string" && /^(?:your )?credit balance (?:is )?too low\b/i.test(error.message))) {
-      return envelope;
-    }
-  } catch { /* Non-JSON errors pass through unchanged. */ }
-  return undefined;
-}
-
-export function upstreamErrorCode(body: Buffer | string): UpstreamErrorCode | undefined {
-  return creditRefusal(body) ? CREDIT_BALANCE_TOO_LOW : undefined;
-}
-
-/** Claude Code hides the whole message if it still contains "credit balance is too low". */
-export function replaceCreditRefusalMessage(body: Buffer): Buffer | undefined {
-  const envelope = creditRefusal(body);
-  if (!envelope) return undefined;
-  envelope.error.message = creditNoticeText(false);
-  return Buffer.from(JSON.stringify(envelope));
+    const envelope = typeof body === "string" || Buffer.isBuffer(body)
+      ? JSON.parse(body.toString()) : body;
+    error = envelope?.error;
+  } catch {
+    return undefined;
+  }
+  if (error?.code === CREDIT_BALANCE_TOO_LOW || error?.type === CREDIT_BALANCE_TOO_LOW) {
+    return CREDIT_BALANCE_TOO_LOW;
+  }
+  // Anthropic also uses a generic invalid_request_error without a code.
+  if (error?.code != null || (error?.type != null && error.type !== "invalid_request_error")) {
+    return undefined;
+  }
+  return error?.message === CREDIT_SENTENCE || error?.message === CREDIT_MESSAGE
+    ? CREDIT_BALANCE_TOO_LOW : undefined;
 }
 
 export function creditNoticeText(color: boolean): string {

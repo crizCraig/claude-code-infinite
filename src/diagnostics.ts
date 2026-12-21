@@ -291,16 +291,18 @@ export class DiagnosticsRequestSink implements RequestLogSink {
       this.diagnostics.record("first_turn", fields);
     }
     const status = rec.upstreamStatus;
-    if (!this.firstAnswer && human && typeof status === "number" && status >= 200 && status < 300) {
+    // An SSE error can arrive after the HTTP 200. It must not clear a credit reminder.
+    const answered = typeof status === "number" && status >= 200 && status < 300 && !rec.upstreamError;
+    if (!this.firstAnswer && human && answered) {
       // first_turn is the first attempt, whatever its outcome; this is the first success.
       this.firstAnswer = true;
       this.diagnostics.record("first_answer", fields);
     }
-    this.observeMessageErrors(rec, fields);
+    this.observeMessageErrors(rec, fields, answered);
   }
 
   private observeMessageErrors(
-    rec: Extract<RequestRecord, { kind: "messages" }>, fields: Record<string, unknown>
+    rec: Extract<RequestRecord, { kind: "messages" }>, fields: Record<string, unknown>, answered: boolean
   ): void {
     const status = rec.upstreamStatus;
     // Only the main conversation can raise or clear its credit notice.
@@ -314,7 +316,6 @@ export class DiagnosticsRequestSink implements RequestLogSink {
       this.diagnostics.recordLimited(`rate_limit:${kind}`, "rate_limit",
         { kind, status: limitStatus });
     }
-    const answered = typeof status === "number" && status >= 200 && status < 300;
     if (mainConversation && answered) this.onUpstreamOk?.();
     if ((rec.rateLimit || answered) && mainTurn(rec)) {
       this.onMainTurnAnswer?.(rec.rateLimit ?? null, Date.now() - (rec.totalMs ?? 0));

@@ -186,7 +186,7 @@ import { conservativeBodyTokens } from "./token-estimate.js";
 import { bodyImages } from "./image-tokens.js";
 import { bodyShape, prefixDigest } from "./body-shape.js";
 import type { DiagnosticsRecorder } from "./diagnostics.js";
-import { replaceCreditRefusalMessage, claudeAuthFromHeaders, CREDIT_BALANCE_TOO_LOW } from "./claude-auth.js";
+import { claudeAuthFromHeaders, creditNoticeText, upstreamErrorCode } from "./claude-auth.js";
 import { rateLimitFromResponse } from "./rate-limit.js";
 import type { UrlOpener } from "./open-url.js";
 import {
@@ -602,7 +602,7 @@ interface ProxyState {
   /** RunningProxy.mainSessionId. */
   resumableMainSession?: string;
   /** Requests keep their session object so a late refusal cannot follow /clear. */
-  creditSession?: { id?: string; refused: boolean };
+  creditSession?: { id?: string; refused: boolean; promptShown?: boolean };
   /** The session ccc's own Claude Code process is on (its newest SessionStart hook). */
   hostSession?: string;
   /** RunningProxy.setHostPid. */
@@ -2118,7 +2118,9 @@ async function handleNoticeHook(
       state.promptAccounting.add(parsed.session_id, parsed.prompt_id, parsed.prompt);
       recordMainPromptNotice(state, parsed.prompt_id, parsed.prompt);
     }
-    const line = parsed.agent_id === undefined ? promptSubmitLine(state) : undefined;
+    const line = parsed.agent_id === undefined
+      ? joinNoticeLines(creditPromptLine(state, parsed.session_id), promptSubmitLine(state))
+      : undefined;
     const context = parsed.agent_id === undefined
       ? state.modelNotices.next(parsed.session_id, currentModelNotice(state))
       : undefined;
@@ -3744,6 +3746,16 @@ function resumePaymentNotice(
   state.paymentNotice.markShown();
   state.diagnostics?.record("paused_notice", { trigger: "resume" });
   return state.notices.warningText(paymentNoticeText(detail));
+}
+
+/** Show the advice to the user once, without consuming the exit reminder. */
+function creditPromptLine(state: ProxyState, sessionId: string | undefined): string | undefined {
+  const session = state.creditSession;
+  if (!session?.refused || session.promptShown || (session.id && session.id !== sessionId)) {
+    return undefined;
+  }
+  session.promptShown = true;
+  return creditNoticeText(false);
 }
 
 /** ProxyOptions.promptSubmitNotice's line for this prompt; never throws. */
@@ -8287,6 +8299,7 @@ function forwardAccepted(
     // negotiated coding to what the observation decoders support, so an
     // upstream choice like zstd cannot mark a byte-perfectly delivered
     // response as failed.
+    // The bytes written to the client stay exact.
     headers["accept-encoding"] = observableAcceptEncoding(
       headers["accept-encoding"]
     );
@@ -8409,7 +8422,18 @@ function forwardAccepted(
         let sawFirstByte = false;
         let sawMessageStop = false;
         let observerFailed = false;
+        // Claude Code uses the original wording to classify errors and decide retries.
+        // Only inspect the copies already decoded for usage and protocol tracking.
+        const observeError = (body: Buffer | { error?: unknown }) => {
+          const session = policy?.creditSession;
+          if (!session) return;
+          const code = upstreamErrorCode(body);
+          if (!code) return;
+          session.refused = true;
+          if (rec) rec.upstreamError = code;
+        };
         const observeSseEvent = (data: any) => {
+          if (data?.type === "error" && upstreamRes.statusCode === 200) observeError(data);
           if (rec) {
             mergeUsageFromSseEvent(data, rec);
             if (
@@ -8461,12 +8485,10 @@ function forwardAccepted(
           typeof upstreamRes.statusCode === "number" &&
           upstreamRes.statusCode >= 200 &&
           upstreamRes.statusCode < 300;
-        // Only main conversation errors need to wait for the JSON body before
-        // committing headers. Successful responses and subagents still stream.
-        const creditSession = !isSse && (upstreamRes.statusCode ?? 0) >= 400
-          ? policy?.creditSession : undefined;
-        const responseHeaders = forwardableResponseHeaders(upstreamRes);
-        if (!creditSession) res.writeHead(upstreamRes.statusCode ?? 502, responseHeaders);
+        res.writeHead(
+          upstreamRes.statusCode ?? 502,
+          forwardableResponseHeaders(upstreamRes)
+        );
 
         if (incrementalDecoder && sseObserver) {
           // Gate each encoded SSE chunk on locally decoding its copy. This
@@ -8611,7 +8633,7 @@ function forwardAccepted(
         }
 
         upstreamRes.on("data", observeRawChunk);
-        if (!creditSession) upstreamRes.pipe(res);
+        upstreamRes.pipe(res);
         if (isSse && !compressed) {
           // Registered after pipe(), so this runs only after the raw chunk
           // containing the complete message_stop frame has been accepted by
@@ -8626,21 +8648,14 @@ function forwardAccepted(
         upstreamRes.on("end", () => {
           let observed: Buffer | null = null;
           if (observedChunks) {
-            const raw = Buffer.concat(observedChunks);
-            observed = decodeForObservation(raw, contentEncoding);
-            if (rec && observed && !isSse) mergeUsageFromJsonBody(observed, rec);
-            if (creditSession) {
-              const rewritten = observed && replaceCreditRefusalMessage(observed);
-              if (rewritten) {
-                creditSession.refused = true;
-                if (rec) rec.upstreamError = CREDIT_BALANCE_TOO_LOW;
-                delete responseHeaders["content-encoding"];
-                responseHeaders["content-length"] = String(rewritten.length);
-              }
-              if (!res.destroyed && !res.writableEnded) {
-                res.writeHead(upstreamRes.statusCode ?? 502, responseHeaders);
-                res.end(rewritten ?? raw);
-              }
+            observed = decodeForObservation(
+              Buffer.concat(observedChunks),
+              contentEncoding
+            );
+            if (observed && !isSse) {
+              if (rec) mergeUsageFromJsonBody(observed, rec);
+              const status = upstreamRes.statusCode ?? 0;
+              if (status >= 400 && status < 500) observeError(observed);
             }
           }
           if (isSse) {

@@ -719,11 +719,12 @@ retry.").
 
 ### "Credit balance too low"
 
-When Anthropic refuses a main conversation request for lack of credit, `ccc`
-replaces only the API error message so Claude Code shows this advice immediately.
-The HTTP status, error type and request ID stay intact. `ccc` repeats the advice
-at exit (on stderr in print mode). `/clear` resets the exit reminder. The same
-wording appears on the next launch if the credit reminder still applies.
+When Anthropic refuses a main conversation request for lack of credit, Claude
+Code immediately shows “Credit balance too low · Add funds”. `ccc` passes the
+response through unchanged and shows the advice below on your next prompt
+(once per session) and at exit (on stderr in print mode). `/clear` resets the
+session reminders. The same wording appears on the next launch if the credit
+reminder still applies.
 
 > Your Anthropic account has no credit for this request. If you have Claude Pro or Max, sign in with /login. Otherwise, add API credit:<br>
 > https://platform.claude.com/settings/billing

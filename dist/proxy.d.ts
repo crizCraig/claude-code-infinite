@@ -422,6 +422,7 @@ interface ProxyState {
     creditSession?: {
         id?: string;
         refused: boolean;
+        promptShown?: boolean;
     };
     /** The session ccc's own Claude Code process is on (its newest SessionStart hook). */
     hostSession?: string;
