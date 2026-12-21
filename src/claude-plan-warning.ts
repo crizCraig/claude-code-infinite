@@ -22,28 +22,12 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ApiKeyOverride, ApiKeySource, ClaudeAuthType, ClaudePlan } from "./claude-auth.js";
-
-/**
- * What a credit refusal means: the sign-in bills prepaid credit (an API key, or
- * Claude Code's keyless "Anthropic Console account" sign-in, which sends an
- * OAuth token too) or is a Claude account without a paid plan, and that
- * balance is empty.
- */
-const CREDIT_ADVICE =
-  "Claude Code is billing an Anthropic API account (a Console sign-in, an API key, or a " +
-  "Claude account without Pro or Max), and it has no credit left. Your MemTree credit covers " +
-  "MemTree, not Claude itself. To use Claude Pro or Max instead, run /login in Claude Code and " +
-  "choose \"Claude account with subscription\" (no plan yet? https://claude.ai/upgrade).";
-const CREDIT_ENV_HINT =
-  " If ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set, unset it too: it beats /login.";
+import type { ApiKeyOverride, ClaudeAuthType, ClaudePlan } from "./claude-auth.js";
 
 /** The file in ccc's config directory holding the last sign-in type Claude Code sent. */
 export const SEEN_AUTH_FILE = "claude-auth-seen";
 /** Present while Anthropic's last answer to Claude Code was a credit refusal. */
 export const CREDIT_REFUSED_FILE = "claude-credit-refused";
-const CREDIT_REMINDER_LEAD = "Last time, Anthropic refused Claude Code's requests: credit " +
-  "balance too low. ";
 
 export const PAID_PLANS: readonly ClaudePlan[] = [
   "pro", "max", "max_5x", "max_20x", "team", "enterprise",
@@ -100,17 +84,6 @@ export function apiKeyOverrideText(override: ApiKeyOverride, color: boolean): st
       : `${override.source} is set, so Claude Code bills that API key instead of your Pro/Max ` +
         "plan. Unset it (or run `ccc` without it) to use your plan.";
   return color ? `\x1b[33m${text}\x1b[39m` : text;
-}
-
-function creditSourceHint(source: ApiKeySource | undefined): string {
-  if (source === "apiKeyHelper") {
-    return " Claude Code's settings set an apiKeyHelper, and it beats /login: remove it " +
-      "from settings.json.";
-  }
-  if (source) {
-    return ` ${source} is set, and it beats /login: unset it (or run \`ccc\` without it).`;
-  }
-  return CREDIT_ENV_HINT;
 }
 
 export interface CreditReminderInput {
@@ -188,14 +161,4 @@ export function clearCreditRefused(configDir: string): void {
 
 export function creditRefusedOnFile(configDir: string): boolean {
   return fs.existsSync(path.join(configDir, CREDIT_REFUSED_FILE));
-}
-
-/** Before the first prompt: an earlier session's credit refusal and its advice (uncoloured). */
-export function creditReminderText(source: ApiKeySource | undefined): string {
-  return `${CREDIT_REMINDER_LEAD}${creditAdviceBody(source)}`;
-}
-
-/** The credit advice after its "Anthropic refused…" sentence, with the source hint. */
-function creditAdviceBody(source: ApiKeySource | undefined): string {
-  return `${CREDIT_ADVICE}${creditSourceHint(source)}`;
 }

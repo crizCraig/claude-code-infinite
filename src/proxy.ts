@@ -186,7 +186,7 @@ import { conservativeBodyTokens } from "./token-estimate.js";
 import { bodyImages } from "./image-tokens.js";
 import { bodyShape, prefixDigest } from "./body-shape.js";
 import type { DiagnosticsRecorder } from "./diagnostics.js";
-import { annotateCreditRefusal, claudeAuthFromHeaders, CREDIT_BALANCE_TOO_LOW } from "./claude-auth.js";
+import { replaceCreditRefusalMessage, claudeAuthFromHeaders, CREDIT_BALANCE_TOO_LOW } from "./claude-auth.js";
 import { rateLimitFromResponse } from "./rate-limit.js";
 import type { UrlOpener } from "./open-url.js";
 import {
@@ -8630,16 +8630,16 @@ function forwardAccepted(
             observed = decodeForObservation(raw, contentEncoding);
             if (rec && observed && !isSse) mergeUsageFromJsonBody(observed, rec);
             if (creditSession) {
-              const annotated = observed && annotateCreditRefusal(observed);
-              if (annotated) {
+              const rewritten = observed && replaceCreditRefusalMessage(observed);
+              if (rewritten) {
                 creditSession.refused = true;
                 if (rec) rec.upstreamError = CREDIT_BALANCE_TOO_LOW;
                 delete responseHeaders["content-encoding"];
-                responseHeaders["content-length"] = String(annotated.length);
+                responseHeaders["content-length"] = String(rewritten.length);
               }
               if (!res.destroyed && !res.writableEnded) {
                 res.writeHead(upstreamRes.statusCode ?? 502, responseHeaders);
-                res.end(annotated ?? raw);
+                res.end(rewritten ?? raw);
               }
             }
           }

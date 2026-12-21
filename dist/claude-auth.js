@@ -153,13 +153,12 @@ function creditRefusal(body) {
 export function upstreamErrorCode(body) {
     return creditRefusal(body) ? CREDIT_BALANCE_TOO_LOW : undefined;
 }
-/** Keep the original error, including its message prefix and request id. */
-export function annotateCreditRefusal(body) {
+/** Claude Code hides the whole message if it still contains "credit balance is too low". */
+export function replaceCreditRefusalMessage(body) {
     const envelope = creditRefusal(body);
     if (!envelope)
         return undefined;
-    const message = envelope.error.message;
-    envelope.error.message = (message ? message + "\n\n" : "") + creditNoticeText(false);
+    envelope.error.message = creditNoticeText(false);
     return Buffer.from(JSON.stringify(envelope));
 }
 export function creditNoticeText(color) {

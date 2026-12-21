@@ -19,7 +19,7 @@
  * kept as a type name in ccc's config directory so the next launch decides on
  * fact rather than on the config files' guess.
  */
-import type { ApiKeyOverride, ApiKeySource, ClaudeAuthType, ClaudePlan } from "./claude-auth.js";
+import type { ApiKeyOverride, ClaudeAuthType, ClaudePlan } from "./claude-auth.js";
 /** The file in ccc's config directory holding the last sign-in type Claude Code sent. */
 export declare const SEEN_AUTH_FILE = "claude-auth-seen";
 /** Present while Anthropic's last answer to Claude Code was a credit refusal. */
@@ -75,6 +75,4 @@ export declare function markCreditRefused(configDir: string): void;
 /** Forget a remembered credit refusal; never throws. */
 export declare function clearCreditRefused(configDir: string): void;
 export declare function creditRefusedOnFile(configDir: string): boolean;
-/** Before the first prompt: an earlier session's credit refusal and its advice (uncoloured). */
-export declare function creditReminderText(source: ApiKeySource | undefined): string;
 //# sourceMappingURL=claude-plan-warning.d.ts.map

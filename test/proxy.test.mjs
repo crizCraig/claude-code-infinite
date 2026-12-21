@@ -12166,14 +12166,18 @@ test("MemTree tool reads carry the tool and session on to the server; malformed 
   }
 });
 
-for (const scenario of ["credit", "gzip credit", "unrelated", "subagent"]) {
+for (const scenario of ["credit", "gzip credit", "typed credit", "unrelated", "usage limit", "subagent"]) {
   test(`Anthropic 400 — ${scenario}`, async t => {
     const gzip = scenario === "gzip credit";
     const agent = scenario === "subagent";
     const message = scenario === "unrelated" ? "No active Claude plan"
-      : gzip ? "Account balance exhausted." : "Your credit balance is too low to access the Anthropic API.";
+      : scenario === "usage limit" ? "Usage limit reached"
+      : scenario === "typed credit" ? "This request requires usage credits."
+      : gzip ? "Account balance exhausted."
+      : "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.";
+    const type = scenario === "typed credit" ? "credit_balance_too_low" : "invalid_request_error";
     const original = { type: "error", request_id: "req_123",
-      error: { type: "invalid_request_error", message, ...(gzip && { code: "credit_balance_too_low" }) } };
+      error: { type, message, details: { reason: "fixture" }, ...(gzip && { code: "credit_balance_too_low" }) } };
     const json = JSON.stringify(original, null, 2);
     const raw = gzip ? gzipSync(json) : Buffer.from(json);
     const upstream = await listen((req, res) => {
@@ -12198,12 +12202,15 @@ for (const scenario of ["credit", "gzip credit", "unrelated", "subagent"]) {
     assert.equal(res.headers.get("request-id"), "req_123");
     const body = await res.text();
     const record = records.find(rec => rec.kind === "messages");
-    if (agent || scenario === "unrelated") {
+    if (agent || scenario === "unrelated" || scenario === "usage limit") {
       assert.equal(body, json);
+      assert.equal(proxy.creditRefused(), false);
       assert.equal(record.upstreamError, undefined);
     } else {
-      assert.deepEqual(JSON.parse(body), { ...original, error: { ...original.error,
-        message: message + "\n\nYour Anthropic account has no credit for this request. " +
+      const result = JSON.parse(body);
+      assert.doesNotMatch(result.error.message, /credit balance is too low|usage limit reached|requires usage credits/i);
+      assert.deepEqual(result, { ...original, error: { ...original.error,
+        message: "Your Anthropic account has no credit for this request. " +
           "If you have Claude Pro or Max, sign in with /login. Otherwise, add API credit:\n" +
           "https://platform.claude.com/settings/billing" } });
       assert.equal(record.upstreamError, "credit_balance_too_low");
