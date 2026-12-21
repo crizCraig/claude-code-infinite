@@ -491,3 +491,60 @@ test("ccc --resume <id> forwards the existing session and uses absolute Windows 
   }
   assert.equal(fs.readFileSync(transcript, "utf8"), '{"type":"user"}\n');
 });
+
+test("interactive login and refusal each show advice once before exit, without changing the 400",
+  { timeout: 30_000 }, async t => {
+    const message = "Your credit balance is too low to access the Anthropic API.";
+    const server = http.createServer((req, res) => {
+      req.resume();
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/v1/messages") {
+        res.writeHead(400);
+        res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message } }));
+      } else res.end(JSON.stringify({ paid: true, sessions: [] }));
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => server.close());
+    const origin = "http://127.0.0.1:" + server.address().port;
+    const sessionScript = `
+      const file = process.env.HOME + "/.claude.json";
+      if (args[0] === "auth") {
+        const loggedIn = fs.existsSync(file);
+        console.log(JSON.stringify({ loggedIn, authMethod: loggedIn ? "api_key" : "none" }));
+        process.exit(loggedIn ? 0 : 1);
+      }
+      // Claude Code's onboarding wrote the Console login after ccc's startup probe.
+      fs.writeFileSync(file, JSON.stringify({ primaryApiKey: "fixture" }));
+      const dir = args[args.indexOf("--plugin-dir") + 1];
+      const configHooks = JSON.parse(fs.readFileSync(dir + "/hooks/hooks.json")).hooks;
+      for (const event of ["SessionStart", "UserPromptSubmit"]) {
+        const res = await fetch(configHooks.UserPromptSubmit[0].hooks[0].url, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ hook_event_name: event, source: "startup",
+            session_id: "session-1", prompt: "hi" }),
+        });
+        console.log(event, await res.text());
+      }
+      for (let i = 0; i < 2; i++) {
+        const res = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages", {
+          method: "POST", headers: { "content-type": "application/json",
+            "x-claude-code-session-id": "session-1", "x-api-key": "fixture" },
+          body: JSON.stringify({ model: "claude-x", max_tokens: 64,
+            system: "x-anthropic-billing-header: cc_version=2.1.333; cc_turn_origin=human;",
+            messages: [{ role: "user", content: "hi" }] }),
+        });
+        if (res.status !== 400 || (await res.json()).error.message !== ${JSON.stringify(message)})
+          throw Error("changed API error");
+      }
+      console.log("still in session");
+    `;
+    const { code, stdout, stderr } = await runCcc([], {
+      CCC_LOCAL_BASE_URL: origin, CCC_ANTHROPIC_UPSTREAM: origin, CCC_HTTPS_PROXY_MODE: "0",
+      CCC_MEMTREE_MCP: "0", CCC_MEMTREE_LINK: "off", CCC_STATUSLINE_AUTO: "0",
+    }, { sessionScript }, ["--import", "data:text/javascript," +
+      encodeURIComponent("process.stdin.isTTY = process.stdout.isTTY = true;")]);
+    assert.equal(code, 0, stderr);
+    assert.match(stdout, /SessionStart[^\n]*Pro or Max.*\/login.*claude\.ai\/upgrade/);
+    assert.match(stdout, /Claude credit too low.*Pro or Max.*\/login[\s\S]*still in session/);
+    assert.equal(stdout.match(/\/login/g)?.length, 2, stdout);
+  });

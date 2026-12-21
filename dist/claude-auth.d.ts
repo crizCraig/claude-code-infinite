@@ -20,7 +20,7 @@ export declare const CLAUDE_PLANS: readonly ["free", "pro", "max", "max_5x", "ma
 export type ClaudePlan = (typeof CLAUDE_PLANS)[number];
 /** Anthropic's 400 for an API key whose organization has no credit left. */
 export declare const CREDIT_BALANCE_TOO_LOW = "credit_balance_too_low";
-export type UpstreamErrorCode = typeof CREDIT_BALANCE_TOO_LOW;
+export type UpstreamErrorCode = typeof CREDIT_BALANCE_TOO_LOW | "no_plan";
 /** What makes Claude Code bill an API key ahead of a `/login`, by name only. */
 export type ApiKeySource = "ANTHROPIC_AUTH_TOKEN" | "ANTHROPIC_API_KEY" | "apiKeyHelper";
 /** An API key Claude Code uses (or, `asks`, will ask to use) ahead of a Claude.ai login. */
@@ -76,6 +76,13 @@ export declare function upstreamErrorCode(body: Buffer | string): UpstreamErrorC
  * sign-in: an Anthropic Console login sends an OAuth token just like a plan.
  */
 export declare function creditNoticeText(color: boolean, source?: ApiKeySource): string;
+/** The two files Claude Code writes on login, including custom profiles. */
+export declare function loginFiles(opts: ClaudeAuthOptions): string[];
+/** Read just the two login files once each. No credentials survive this call. */
+export declare function loginFromFiles(opts: ClaudeAuthOptions): {
+    auth: ClaudeAuthType;
+    plan: ClaudePlan;
+};
 /** "claude_max" + "default_claude_max_20x" → "max_20x"; "pro" → "pro". */
 export declare function planFrom(type: string | undefined, rateTier: string | undefined): ClaudePlan;
 //# sourceMappingURL=claude-auth.d.ts.map

@@ -149,7 +149,7 @@ async function installClaude(
   if (found) {
     deps.record("install_succeeded", { ms, claude_found: found.source });
     deps.print("\n✔ Claude Code is installed. When it starts, " +
-      "it asks you to sign in to your Claude account the first time.\n");
+      "choose \"Claude account with subscription\" and sign in with Claude Pro or Max.\n");
     return found;
   }
   const reason: InstallFailure = run.error ? "spawn" : run.code !== 0 ? "exit" : "not_found";

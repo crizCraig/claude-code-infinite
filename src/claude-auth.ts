@@ -32,7 +32,7 @@ export type ClaudePlan = (typeof CLAUDE_PLANS)[number];
 
 /** Anthropic's 400 for an API key whose organization has no credit left. */
 export const CREDIT_BALANCE_TOO_LOW = "credit_balance_too_low";
-export type UpstreamErrorCode = typeof CREDIT_BALANCE_TOO_LOW;
+export type UpstreamErrorCode = typeof CREDIT_BALANCE_TOO_LOW | "no_plan";
 
 /** What makes Claude Code bill an API key ahead of a `/login`, by name only. */
 export type ApiKeySource = "ANTHROPIC_AUTH_TOKEN" | "ANTHROPIC_API_KEY" | "apiKeyHelper";
@@ -161,15 +161,20 @@ export function claudeAuthFromHeaders(
 /** A known Anthropic error in a JSON error body, by code; undefined otherwise. */
 export function upstreamErrorCode(body: Buffer | string): UpstreamErrorCode | undefined {
   const text = typeof body === "string" ? body : body.subarray(0, 16 * 1024).toString("utf8");
-  let message: unknown;
+  let error;
   try {
-    message = JSON.parse(text)?.error?.message;
+    error = JSON.parse(text)?.error;
   } catch {
     return undefined;
   }
-  return typeof message === "string" && /credit balance is too low/i.test(message)
-    ? CREDIT_BALANCE_TOO_LOW
-    : undefined;
+  const message = typeof error?.message === "string" ? error.message : "";
+  if (error?.code === CREDIT_BALANCE_TOO_LOW || error?.type === CREDIT_BALANCE_TOO_LOW ||
+      /credit balance (?:is )?too low/i.test(message)) return CREDIT_BALANCE_TOO_LOW;
+  if (error?.code === "no_plan" || error?.type === "no_plan" ||
+      /^(?:you (?:do not|don't) have (?:an? )?(?:active )?|no (?:active )?)Claude (?:plan|subscription)\b/i.test(message)) {
+    return "no_plan";
+  }
+  return undefined;
 }
 
 /**
@@ -183,6 +188,29 @@ export function creditNoticeText(color: boolean, source?: ApiKeySource): string 
 // ---------------------------------------------------------------------------
 // Config files
 // ---------------------------------------------------------------------------
+
+/** The two files Claude Code writes on login, including custom profiles. */
+export function loginFiles(opts: ClaudeAuthOptions): string[] {
+  const env = opts.env ?? process.env;
+  return [globalConfigPath(env, opts.homedir),
+    path.join(claudeConfigDir(env, opts.homedir), ".credentials.json")];
+}
+
+/** Read just the two login files once each. No credentials survive this call. */
+export function loginFromFiles(opts: ClaudeAuthOptions): { auth: ClaudeAuthType; plan: ClaudePlan } {
+  const [globalPath, credentialsPath] = loginFiles(opts);
+  const read = opts.readFile ?? readTextOrNull;
+  const global = read(globalPath);
+  const credentials = read(credentialsPath);
+  const readFile = (file: string) => file === globalPath ? global
+    : file === credentialsPath ? credentials : null;
+  const auth = authFromGlobalConfig(global);
+  return {
+    auth: auth === "unknown" && claudeSubscriptionLogin({ ...opts, readFile })
+      ? "subscription" : auth,
+    plan: claudePlanFromConfig({ ...opts, readFile }),
+  };
+}
 
 function settingsFiles(configDir: string, cwd: string): string[] {
   return [

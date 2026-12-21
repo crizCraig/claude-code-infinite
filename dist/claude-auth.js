@@ -139,16 +139,22 @@ export function claudeAuthFromHeaders(headers) {
 /** A known Anthropic error in a JSON error body, by code; undefined otherwise. */
 export function upstreamErrorCode(body) {
     const text = typeof body === "string" ? body : body.subarray(0, 16 * 1024).toString("utf8");
-    let message;
+    let error;
     try {
-        message = JSON.parse(text)?.error?.message;
+        error = JSON.parse(text)?.error;
     }
     catch {
         return undefined;
     }
-    return typeof message === "string" && /credit balance is too low/i.test(message)
-        ? CREDIT_BALANCE_TOO_LOW
-        : undefined;
+    const message = typeof error?.message === "string" ? error.message : "";
+    if (error?.code === CREDIT_BALANCE_TOO_LOW || error?.type === CREDIT_BALANCE_TOO_LOW ||
+        /credit balance (?:is )?too low/i.test(message))
+        return CREDIT_BALANCE_TOO_LOW;
+    if (error?.code === "no_plan" || error?.type === "no_plan" ||
+        /^(?:you (?:do not|don't) have (?:an? )?(?:active )?|no (?:active )?)Claude (?:plan|subscription)\b/i.test(message)) {
+        return "no_plan";
+    }
+    return undefined;
 }
 /**
  * Printed once when Anthropic answered credit_balance_too_low, whatever the
@@ -160,6 +166,27 @@ export function creditNoticeText(color, source) {
 // ---------------------------------------------------------------------------
 // Config files
 // ---------------------------------------------------------------------------
+/** The two files Claude Code writes on login, including custom profiles. */
+export function loginFiles(opts) {
+    const env = opts.env ?? process.env;
+    return [globalConfigPath(env, opts.homedir),
+        path.join(claudeConfigDir(env, opts.homedir), ".credentials.json")];
+}
+/** Read just the two login files once each. No credentials survive this call. */
+export function loginFromFiles(opts) {
+    const [globalPath, credentialsPath] = loginFiles(opts);
+    const read = opts.readFile ?? readTextOrNull;
+    const global = read(globalPath);
+    const credentials = read(credentialsPath);
+    const readFile = (file) => file === globalPath ? global
+        : file === credentialsPath ? credentials : null;
+    const auth = authFromGlobalConfig(global);
+    return {
+        auth: auth === "unknown" && claudeSubscriptionLogin({ ...opts, readFile })
+            ? "subscription" : auth,
+        plan: claudePlanFromConfig({ ...opts, readFile }),
+    };
+}
 function settingsFiles(configDir, cwd) {
     return [
         path.join(configDir, "settings.json"),

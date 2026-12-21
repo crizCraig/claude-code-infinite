@@ -7,8 +7,8 @@
  * before Claude Code starts is sign-in-notice.ts's; this module is its
  * fallback when Claude Code cannot be asked (needsPlanWarning). When
  * ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY or an apiKeyHelper beats a Claude.ai
- * login on file, apiKeyOverrideText says so. A credit refusal gets the plan
- * advice as ccc exits, whatever the sign-in (claude-auth.ts creditNoticeText).
+ * login on file, apiKeyOverrideText says so. SessionPlanHelp gives the first
+ * interactive credit refusal inline advice. creditNoticeText is the exit fallback.
  *
  * A credit refusal is also remembered (CREDIT_REFUSED_FILE, a bare marker) until
  * Anthropic answers a request or a paid tier is on record, so the next launch

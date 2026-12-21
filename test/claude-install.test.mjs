@@ -50,7 +50,7 @@ test("yes (or Enter) runs the official installer, finds Claude Code and returns 
     assert.equal(r.installers.length, 1);
     assert.equal(r.installers[0].display, POSIX_INSTALL_SCRIPT);
     assert.match(r.out, /✔ Claude Code is installed\. When it starts/);
-    assert.match(r.out, /sign in/);
+    assert.match(r.out, /Claude account with subscription.*sign in with Claude Pro or Max/);
     assert.deepEqual(r.events.map((e) => e.name),
       ["install_offered", "install_accepted", "install_succeeded"]);
     assert.deepEqual(r.events[2], { name: "install_succeeded", ms: 4200, claude_found: "native" });

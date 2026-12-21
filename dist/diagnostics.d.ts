@@ -19,7 +19,7 @@
  */
 import { type DiagnosticsErrorCode, type DiagnosticsEvent } from "./diagnostics-schema.js";
 import type { RequestLogSink, RequestRecord } from "./reqlog.js";
-import { type ClaudeAuthType } from "./claude-auth.js";
+import { type ClaudeAuthType, type UpstreamErrorCode } from "./claude-auth.js";
 import type { RateLimitInfo } from "./rate-limit.js";
 export declare const DIAGNOSTICS_PATH = "/v1/ccc/diagnostics";
 export declare const INSTALL_ID_FILE = "install_id";
@@ -100,8 +100,8 @@ export declare class Diagnostics implements DiagnosticsRecorder {
 export declare class DiagnosticsRequestSink implements RequestLogSink {
     private readonly inner;
     private readonly diagnostics;
-    /** Anthropic refused for no credit (claude-auth.ts), with the request's sign-in type. */
-    private readonly onCreditBalanceTooLow?;
+    /** A plan or credit refusal, with the request's sign-in type. */
+    private readonly onPlanRefusal?;
     /** The sign-in type a request showed: subscription or api_key (claude-plan-warning.ts). */
     private readonly onClaudeAuth?;
     /** Anthropic answered a turn's request (2xx): a remembered credit refusal is stale. */
@@ -117,8 +117,8 @@ export declare class DiagnosticsRequestSink implements RequestLogSink {
     private firstTurn;
     private firstAnswer;
     constructor(inner: RequestLogSink | undefined, diagnostics: Diagnostics, 
-    /** Anthropic refused for no credit (claude-auth.ts), with the request's sign-in type. */
-    onCreditBalanceTooLow?: ((auth: ClaudeAuthType | undefined) => void) | undefined, 
+    /** A plan or credit refusal, with the request's sign-in type. */
+    onPlanRefusal?: ((auth: ClaudeAuthType | undefined, code: UpstreamErrorCode) => void) | undefined, 
     /** The sign-in type a request showed: subscription or api_key (claude-plan-warning.ts). */
     onClaudeAuth?: ((auth: ClaudeAuthType) => void) | undefined, 
     /** Anthropic answered a turn's request (2xx): a remembered credit refusal is stale. */

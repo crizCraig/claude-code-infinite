@@ -193,7 +193,7 @@ export class Diagnostics {
 export class DiagnosticsRequestSink {
     inner;
     diagnostics;
-    onCreditBalanceTooLow;
+    onPlanRefusal;
     onClaudeAuth;
     onUpstreamOk;
     onMainTurnAnswer;
@@ -202,8 +202,8 @@ export class DiagnosticsRequestSink {
     firstTurn = false;
     firstAnswer = false;
     constructor(inner, diagnostics, 
-    /** Anthropic refused for no credit (claude-auth.ts), with the request's sign-in type. */
-    onCreditBalanceTooLow, 
+    /** A plan or credit refusal, with the request's sign-in type. */
+    onPlanRefusal, 
     /** The sign-in type a request showed: subscription or api_key (claude-plan-warning.ts). */
     onClaudeAuth, 
     /** Anthropic answered a turn's request (2xx): a remembered credit refusal is stale. */
@@ -217,7 +217,7 @@ export class DiagnosticsRequestSink {
     sinceWarningMs) {
         this.inner = inner;
         this.diagnostics = diagnostics;
-        this.onCreditBalanceTooLow = onCreditBalanceTooLow;
+        this.onPlanRefusal = onPlanRefusal;
         this.onClaudeAuth = onClaudeAuth;
         this.onUpstreamOk = onUpstreamOk;
         this.onMainTurnAnswer = onMainTurnAnswer;
@@ -292,9 +292,11 @@ export class DiagnosticsRequestSink {
         if ((rec.rateLimit || answered) && mainTurn(rec)) {
             this.onMainTurnAnswer?.(rec.rateLimit ?? null, Date.now() - (rec.totalMs ?? 0));
         }
+        if (rec.upstreamError && rec.turnType !== "side-request" && rec.routeLane !== "agent") {
+            this.onPlanRefusal?.(rec.claudeAuth, rec.upstreamError);
+        }
         if (rec.upstreamError === CREDIT_BALANCE_TOO_LOW) {
             this.diagnostics.recordLimited("credit", "error", { code: CREDIT_BALANCE_TOO_LOW });
-            this.onCreditBalanceTooLow?.(rec.claudeAuth);
             // An API key's refusal; a subscription token's header (extra usage spent) stays one.
             if (rec.claudeAuth === undefined || rec.claudeAuth === "unknown") {
                 this.onClaudeAuth?.("api_key");

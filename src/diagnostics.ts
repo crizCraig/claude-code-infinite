@@ -36,7 +36,7 @@ import {
   type DiagnosticsFields,
 } from "./diagnostics-schema.js";
 import type { RequestLogSink, RequestRecord } from "./reqlog.js";
-import { CREDIT_BALANCE_TOO_LOW, type ClaudeAuthType } from "./claude-auth.js";
+import { CREDIT_BALANCE_TOO_LOW, type ClaudeAuthType, type UpstreamErrorCode } from "./claude-auth.js";
 import type { RateLimitInfo } from "./rate-limit.js";
 
 export const DIAGNOSTICS_PATH = "/v1/ccc/diagnostics";
@@ -233,8 +233,8 @@ export class DiagnosticsRequestSink implements RequestLogSink {
   constructor(
     private readonly inner: RequestLogSink | undefined,
     private readonly diagnostics: Diagnostics,
-    /** Anthropic refused for no credit (claude-auth.ts), with the request's sign-in type. */
-    private readonly onCreditBalanceTooLow?: (auth: ClaudeAuthType | undefined) => void,
+    /** A plan or credit refusal, with the request's sign-in type. */
+    private readonly onPlanRefusal?: (auth: ClaudeAuthType | undefined, code: UpstreamErrorCode) => void,
     /** The sign-in type a request showed: subscription or api_key (claude-plan-warning.ts). */
     private readonly onClaudeAuth?: (auth: ClaudeAuthType) => void,
     /** Anthropic answered a turn's request (2xx): a remembered credit refusal is stale. */
@@ -320,9 +320,11 @@ export class DiagnosticsRequestSink implements RequestLogSink {
     if ((rec.rateLimit || answered) && mainTurn(rec)) {
       this.onMainTurnAnswer?.(rec.rateLimit ?? null, Date.now() - (rec.totalMs ?? 0));
     }
+    if (rec.upstreamError && rec.turnType !== "side-request" && rec.routeLane !== "agent") {
+      this.onPlanRefusal?.(rec.claudeAuth, rec.upstreamError);
+    }
     if (rec.upstreamError === CREDIT_BALANCE_TOO_LOW) {
       this.diagnostics.recordLimited("credit", "error", { code: CREDIT_BALANCE_TOO_LOW });
-      this.onCreditBalanceTooLow?.(rec.claudeAuth);
       // An API key's refusal; a subscription token's header (extra usage spent) stays one.
       if (rec.claudeAuth === undefined || rec.claudeAuth === "unknown") {
         this.onClaudeAuth?.("api_key");
