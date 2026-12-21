@@ -90,24 +90,26 @@ export function withMessagesJson(body: Record<string, unknown>, messagesJson: st
  * `messages` with inline images, oldest first, replaced by IMAGE_OMITTED_TEXT until
  * at least `excessBytes` are saved; copy on write. References cost nothing and stay.
  */
-export function dropOldestImages(messages: Message[], excessBytes: number): {
+export function dropOldestImages(messages: Message[], excessBytes: number, maxDrops = Infinity): {
   messages: Message[]; dropped: number;
 } {
-  const state = { saved: 0, dropped: 0, excess: excessBytes };
+  const state = { saved: 0, dropped: 0, excess: excessBytes, maxDrops };
   const out = messages.map((message) => {
-    if (state.saved >= state.excess || !Array.isArray(message?.content)) return message;
+    if (state.dropped >= maxDrops || state.saved >= excessBytes || !Array.isArray(message?.content)) {
+      return message;
+    }
     const content = dropInBlocks(message.content, state);
     return content === message.content ? message : { ...message, content };
   });
   return { messages: out, dropped: state.dropped };
 }
 
-type DropState = { saved: number; dropped: number; excess: number };
+type DropState = { saved: number; dropped: number; excess: number; maxDrops: number };
 
 function dropInBlocks(blocks: unknown[], state: DropState): unknown[] {
   let changed = false;
   const out = blocks.map((block: any) => {
-    if (state.saved >= state.excess) return block;
+    if (state.dropped >= state.maxDrops || state.saved >= state.excess) return block;
     if (block?.type === "tool_result" && Array.isArray(block.content)) {
       const content = dropInBlocks(block.content, state);
       if (content === block.content) return block;

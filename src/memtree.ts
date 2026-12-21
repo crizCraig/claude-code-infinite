@@ -19,7 +19,7 @@
 
 import { createHash } from "node:crypto";
 import { treeLink, type TreeLink } from "./tree-tokens.js";
-import { FinalRetries, accepted, type IndexAnswer, type RetryOptions } from "./final-retry.js";
+import { FinalRetries, accepted, type IndexAnswer, type RetryOptions, type CheckUpload } from "./final-retry.js";
 import { prepareFinalMessages, readFinalReply, type FinalReplyReader } from "./final-index.js";
 import type { MessageTimes, MessageUsage } from "./transcript-usage.js";
 import { createRequire } from "node:module";
@@ -1284,7 +1284,8 @@ export class MemtreeClient {
     this.retryRunning = true;
     const controller = new AbortController();
     const operation = this.retries.retry(controller.signal, normalizeMessagesForMemtree,
-      (messages, row) => this.callContextMemory(messages, row.limit, {
+      (messages, row, checkUpload, plan) => this.callContextMemory(messages, row.limit, {
+        checkUpload, serializedMessages: JSON.stringify(plan.value), serializedImageRefs: plan.refs,
         sessionId: row.session, indexOnly: true, finalIndex: true,
         clientMeta: row.agent ? { agent_id: row.agent, lane: "subagent" } : { lane: "main" },
         signal: controller.signal, timeoutMs: INDEX_TIMEOUT_MS,
@@ -1662,6 +1663,7 @@ export class MemtreeClient {
    */
   noteMainConversation(sessionId: string | undefined, conversation: MainConversation): void {
     if (sessionId === undefined) return;
+    this.retries?.supersede(sessionId, conversation.messages);
     this.noteMainActivity(sessionId);
     this.mainConversations.delete(sessionId);
     this.mainConversations.set(sessionId, conversation);
@@ -1758,7 +1760,8 @@ export class MemtreeClient {
         this.finalIndexed.get(sessionId) === prepared.key) return;
     signal.throwIfAborted();
     const messageTimes = conversation.messageTimesFor?.(prepared.retained);
-    const send = () => this.callContextMemory(prepared.messages, conversation.modelContextLimit, {
+    const send = (checkUpload?: CheckUpload) => this.callContextMemory(prepared.messages, conversation.modelContextLimit, {
+      checkUpload,
       sessionId, clientMeta: conversation.clientMeta, messageTimes,
       indexOnly: true, finalIndex: true, signal, timeoutMs: INDEX_TIMEOUT_MS,
       serializedMessages: prepared.serialized, serializedImageRefs: prepared.refs,
@@ -1786,7 +1789,8 @@ export class MemtreeClient {
       }
     }
     const controller = new AbortController();
-    const send = () => this.callContextMemory(stripped, modelContextLimit, {
+    const send = (checkUpload?: CheckUpload) => this.callContextMemory(stripped, modelContextLimit, {
+      checkUpload,
       timeoutMs: INDEX_TIMEOUT_MS,
       indexOnly: true,
       finalIndex: opts.finalIndex,
@@ -1960,6 +1964,7 @@ export class MemtreeClient {
       timeoutMs: number;
       /** Add COMPRESS_TIMEOUT_MS_PER_KIB per KiB of the upload to timeoutMs. */
       scaleTimeout?: boolean;
+      checkUpload?: CheckUpload;
       indexOnly?: boolean;
       /** With indexOnly: the session ended; index its tail below the minimum. */
       finalIndex?: boolean;
@@ -2061,6 +2066,10 @@ export class MemtreeClient {
     if (unconfirmed) planned = unconfirmed;
     if (planned.payload === undefined) throw this.oversized(planned.limit, opts);
     const payload = planned.payload;
+    // Check even the re-plan after a 409. A different trim is a different index.
+    if (opts.checkUpload && !await opts.checkUpload(payload, planned.refs, planned.limit?.imagesDropped ?? 0)) {
+      return null;
+    }
     // Fixed with the body: a transport retry of a delta body still declares refs.
     const features = delta.refs.length || this.messageRefs.active
       ? `${CLIENT_FEATURES},${MESSAGE_REFS_FEATURE}` : CLIENT_FEATURES;

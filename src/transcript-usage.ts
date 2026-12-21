@@ -211,6 +211,15 @@ export function findTranscript(
   return undefined;
 }
 
+/** Claude writes a reply one block at a time. Join before trimming whitespace. */
+export function appendReplyText(previous: string | undefined, part: string): string {
+  return (previous ?? "") + part;
+}
+
+export function transcriptReply(text: string | undefined): Message | undefined {
+  return text && text.trim() ? { role: "assistant", content: [{ type: "text", text }] } : undefined;
+}
+
 class TranscriptIndex {
   private offset = 0;
   private partial: Buffer = Buffer.alloc(0);
@@ -240,8 +249,7 @@ class TranscriptIndex {
   finalReply(): Message | undefined {
     const id = this.lastResponseId;
     if (id === undefined || this.toolCallingIds.has(id)) return undefined;
-    const text = this.textById.get(id);
-    return text && text.trim() ? { role: "assistant", content: [{ type: "text", text }] } : undefined;
+    return transcriptReply(this.textById.get(id));
   }
 
   /** Reads the next bounded chunk; returns the bytes read (0 at the end). */
@@ -468,7 +476,7 @@ class TranscriptIndex {
         this.idByToolUse.set(part.id, id);
         this.toolCallingIds.add(id);
       } else if (part?.type === "text" && typeof part.text === "string") {
-        const text = (this.textById.get(id) ?? "") + part.text;
+        const text = appendReplyText(this.textById.get(id), part.text);
         this.textById.set(id, text);
         const key = textKey(text);
         if (key) {

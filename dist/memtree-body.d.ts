@@ -45,7 +45,7 @@ export declare function withMessagesJson(body: Record<string, unknown>, messages
  * `messages` with inline images, oldest first, replaced by IMAGE_OMITTED_TEXT until
  * at least `excessBytes` are saved; copy on write. References cost nothing and stay.
  */
-export declare function dropOldestImages(messages: Message[], excessBytes: number): {
+export declare function dropOldestImages(messages: Message[], excessBytes: number, maxDrops?: number): {
     messages: Message[];
     dropped: number;
 };

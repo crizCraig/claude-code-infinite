@@ -107,6 +107,7 @@ export class ImageRefs {
             return { value: message, refs: [] };
         return this.referenceOne(message, (sha) => this.known.has(sha));
     }
+    /** Also used to restore the exact reference selection of a final-index upload. */
     referenceAll(messages, wanted) {
         const refs = [];
         const value = messages.map((message) => {

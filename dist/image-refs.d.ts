@@ -50,7 +50,8 @@ export declare class ImageRefs {
     referenceUnconfirmed(messages: Message[]): Referenced<Message[]>;
     /** One message with each stored image as a reference; the same object if none is. */
     referenceMessage(message: Message): Referenced<Message>;
-    private referenceAll;
+    /** Also used to restore the exact reference selection of a final-index upload. */
+    referenceAll(messages: Message[], wanted: ShaTest): Referenced<Message[]>;
     private referenceOne;
     private referenceBlocks;
     private referenceBlock;
@@ -58,6 +59,8 @@ export declare class ImageRefs {
     private canonicalSha;
     private rememberSha;
 }
+/** Whether an image with this sha is sent as a reference. */
+type ShaTest = (sha: string) => boolean;
 /** The shas a refusal names (409 detail), or undefined when it names none. */
 export declare function missingImageShas(bodyText: string): string[] | undefined;
 /**
@@ -70,4 +73,5 @@ export declare function refusesImageRefs(status: number, bodyText: string): "nev
  * to the same text may be referenced (padding included, no whitespace).
  */
 export declare function isCanonicalBase64(data: string): boolean;
+export {};
 //# sourceMappingURL=image-refs.d.ts.map

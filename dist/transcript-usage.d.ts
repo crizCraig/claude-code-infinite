@@ -54,4 +54,7 @@ export declare function defaultProjectsDir(env?: NodeJS.ProcessEnv): string;
  * file prefix.
  */
 export declare function findTranscript(projectsDir: string, sessionId: string, agentId?: string): string | undefined;
+/** Claude writes a reply one block at a time. Join before trimming whitespace. */
+export declare function appendReplyText(previous: string | undefined, part: string): string;
+export declare function transcriptReply(text: string | undefined): Message | undefined;
 //# sourceMappingURL=transcript-usage.d.ts.map

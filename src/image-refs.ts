@@ -120,7 +120,8 @@ export class ImageRefs {
     return this.referenceOne(message, (sha) => this.known.has(sha));
   }
 
-  private referenceAll(messages: Message[], wanted: ShaTest): Referenced<Message[]> {
+  /** Also used to restore the exact reference selection of a final-index upload. */
+  referenceAll(messages: Message[], wanted: ShaTest): Referenced<Message[]> {
     const refs: string[] = [];
     const value = messages.map((message) => {
       const result = this.referenceOne(message, wanted);
